@@ -1,0 +1,833 @@
+# SPDX-License-Identifier: Artistic-1.0-Perl OR GPL-2.0-only
+##  Copyright (c) 1996,1997 Ralf S. Engelschall, All rights reserved.
+=encoding UTF-8
+
+=head1 NAME
+
+ePerl - Embedded Perl 5 Language
+
+=head1 SYNOPSIS
+
+B<eperl>
+[B<-d> I<name>=I<value>]
+[B<-D> I<name>=I<value>]
+[B<-B> I<begin_delimiter>]
+[B<-E> I<end_delimiter>]
+[B<-i>]
+[B<-m> I<mode>]
+[B<-o> I<outputfile>]
+[B<-k>]
+[B<-I> I<directory>]
+[B<-P>]
+[B<-C>]
+[B<-L>]
+[B<-x>]
+[B<-T>]
+[B<-w>]
+[B<-c>]
+[I<inputfile>]
+
+B<eperl>
+B<-r>|B<-l>|B<-v>|B<-V>
+
+=head1 DESCRIPTION
+
+=head2 Abstract
+
+ePerl interprets a text file sprinkled with Perl 5 program statements by
+evaluating the Perl 5 code while copying the plain text data verbatim. It can
+operate in various ways: As a stand-alone Unix filter or integrated Perl 5
+module for general file generation tasks and as a powerful Webserver scripting
+language for dynamic HTML page programming.
+
+=head2 Introduction
+
+The B<eperl> program is the I<Embedded Perl 5 Language> interpreter. This
+really is a full-featured Perl 5 interpreter, but with a different calling
+environment and source file layout than the default Perl interpreter (B<perl>).
+It is designed for
+general text file generation with the philosophy of I<embedding> the Perl 5
+program code into the data instead of the usual way where you embed the
+data into a Perl 5 program (usually by quoting the data and using them
+via C<print> statements).  So, instead of writing a plain Perl script like
+
+  #!/usr/bin/perl
+  print "foo bar\n";
+  print "baz quux\n";
+  for ($i = 0; $i < 10; $i++) { print "foo #${i}\n"; }
+  print "foo bar\n";
+  print "baz quux\n";
+
+you can write it now as an ePerl script:
+
+  #!@prefix@/bin/eperl
+  foo bar
+  baz quux
+  <: for ($i = 0; $i < 10; $i++) { print "foo #${i}\n"; } :>
+  foo bar
+  baz quux
+
+Although the ePerl variant has a different source file layout, the semantic is
+the same, i.e. both scripts create exactly the same resulting data on
+C<STDOUT>.
+
+=head2 Intent
+
+ePerl is simply glue code which combines the programming power of the Perl 5
+interpreter library with an embedding trick:
+it converts the source file into a valid Perl script which then gets
+I<entirely> evaluated by only one internal instance of the Perl 5 interpreter.
+To achieve this, ePerl translates all plain code into (escaped) Perl 5 strings
+placed into F<print> constructs while passing through all embedded native Perl
+5 code. This amounts to the same operation as one
+would do when writing a plain Perl generation script.
+
+Due to the nature of such sprinkled code, ePerl is really the better approach
+when the generated text contains really more static than dynamic data. Or
+in other words: I<Use ePerl if you want to keep the most of the generated text
+data in plain format while just programming some sprinkled stuff.> Do not use it
+when generating pure dynamic data. There it brings no advantage to the
+ordinary program code of a plain Perl script. So, the static part should be at
+least 60% or the advantage becomes a disadvantage.
+
+ePerl in its origin was actually designed for an extreme situation: as a
+webserver scripting-language for on-the-fly HTML page generation. Here you
+have the typical case that usually 90% of the data consists of pure static
+HTML tags and plain text while just the remaining 10% are programming
+constructs which dynamically generate more markup code. This is the reason why
+ePerl beside its standard Unix filtering runtime-mode also supports the
+CGI/1.1 and NPH-CGI/1.1 interfaces.
+
+=head2 Embedded Perl Syntax
+
+Practically you can put any valid Perl constructs inside the ePerl blocks the
+used Perl 5 interpreter library can evaluate. But there are some important
+points you should always remember and never forget when using ePerl:
+
+=over 4
+
+=item I<1. Delimiters are always discarded.>
+
+Trivially to say, but should be mentioned at least once. The ePerl block
+delimiters are always discarded and are only necessary for ePerl to recognize
+the embedded Perl constructs. They are never copied to the final output.
+
+=item I<2. Generated content has to go to C<STDOUT>.>
+
+Although you can define subroutines, calculate some data, etc. inside ePerl
+blocks, only data which is explicitly written to the C<STDOUT> filehandle is
+expanded. In other words: When an ePerl block does not generate content on
+C<STDOUT>, it is entirely replaced by an empty string in the final output.
+But when content is generated it is put at the point of the ePerl block in the
+final output. Usually content is generated via pure C<print> constructs which
+implicitly use C<STDOUT> when no filehandle is given.
+
+=item I<3. Generated content on C<STDERR> always leads to an error.>
+
+Whenever content is generated on the C<STDERR> filehandle, ePerl displays an
+error (including the STDERR content). Use this to exit on errors while passing
+errors from ePerl blocks to the calling environment.
+
+=item I<4. Last semicolon.>
+
+Because of point 6 (below) and the fact that most of the
+users don't have the internal ePerl block translations in mind, ePerl is smart
+about the last semicolon. Usually every Perl block has to end with the
+semicolon of the last command.
+
+   <: cmd; ...; cmd; :>
+
+But when the last semicolon is missing it is automatically added
+by ePerl, i.e.
+
+   <: cmd; ...; cmd :>
+
+is also correct syntax.  But sometimes it is necessary to force ePerl I<not>
+to add the semicolon. Then you can add a C<_> (underscore) as the last
+non-whitespace character in the block to force ePerl to leave the final
+semicolon. Use this for constructs like the following
+
+   <: if (...) { _:>
+   foo
+   <: } else { _:>
+   bar
+   <: } :>
+
+where you want to spread a Perl directive over more ePerl blocks.
+
+=item I<5. Shorthand for C<print>-only blocks.>
+
+Because most of the time ePerl is used just to interpolate variables, e.g.
+
+   <: print $VARIABLE; :>
+
+it is useful to provide a shortcut for this kind of constructs.  So ePerl
+provides a shortcut via the character C<=>. When it immediately (no whitespaces
+allowed here) follows the begin delimiter of an ePerl block, a C<print>
+statement is implicitly generated, i.e. the above block is equivalent to
+
+   <:=$VARIABLE:>
+
+=item I<6. Special end-of-line discard command for ePerl blocks.>
+
+ePerl provides a special discard command named C<//> which discards all
+data up to and including the following newline character when directly
+followed an end block delimiter. Usually when you write
+
+  foo
+  <: $x = 1; :>
+  quux
+
+the result is
+
+  foo
+
+  quux
+
+because ePerl always preserves code around ePerl blocks, even
+just newlines. But when you write
+
+  foo
+  <: $x = 1; :>//
+  quux
+
+the result is
+
+  foo
+  quux
+
+=item I<7. Restrictions in parsing.>
+
+Perl is
+a rich language, but a horrible one to parse.
+Perhaps you've heard "Only F<perl> can parse I<Perl>".
+The implication of this is that ePerl never tries to parse the
+ePerl blocks itself. It entirely relies on the Perl interpreter library,
+because it is the only instance which can do this without errors.  But the
+problem is that ePerl at least has to recognize the begin and end positions of
+those ePerl blocks.
+
+There are two ways: It can either look for the end delimiter while parsing, but
+at least recognize quoted strings (where the end delimiter gets treated as
+pure data). Or it can just move forward to the next end delimiter and say that
+it can not occur inside Perl constructs. In ePerl 2.0 the latter was
+used, while in ePerl 2.1 the former was taken because a lot of users wanted
+it this way while using bad end delimiters like C<E<gt>>. But actually the
+author has again revised its opinion in ePerl 2.2 and decided to finally use latter
+approach. Because while the first one allows
+more trivial delimiters (which itself is not a really good idea), it fails
+when constructs like C<m|"[^"]+"|> etc. are used inside ePerl blocks. And
+it is easier to escape end delimiters inside Perl constructs (for instance via
+backslashes in quoted strings) than rewrite complex Perl constructs to use
+even numbers of quotes.
+
+So, whenever your end delimiter also occurs inside Perl constructs you have to
+some-how escape it.
+
+=item I<8. HTML entity conversion.>
+
+Because one of ePerl's usage is as a server-side scripting-language for HTML
+pages, there is a common problem in conjunction with HTML editors.  They
+cannot know ePerl blocks, so when you enter those blocks inside the editors
+they usually encode some characters with the corresponding HTML entities. The
+problem is that this encoding leads to invalid Perl code. ePerl provides the
+B<-C> option (q.v.) for decoding these entities to CP-1252, which is automatically turned on in
+CGI modes.
+
+=back
+
+=head2 Runtime Modes
+
+ePerl can operate in three different runtime modes:
+
+=over 4
+
+=item I<Stand-alone Unix filter mode>
+
+This is the default operation mode when used as a generation tool from the
+Unix shell or as a batch-processing tool from within other programs or
+scripts:
+
+  $ eperl [options] - < inputfile > outputfile
+  $ eperl [options] inputfile > outputfile
+  $ eperl [options] -o outputfile - < inputfile
+  $ eperl [options] -o outputfile inputfile
+
+As you can see, ePerl can be used in any combination of STDIO and external
+files. Additionally there are two interesting variants of using this mode.
+First, you can put ePerl in the shebang
+to implicitly select it as the interpreter for your script, similar
+to the way you are used to with the plain Perl interpreter:
+
+  #!@prefix@/bin/eperl [options]
+  foo
+  <: print "bar"; :>
+  quux
+
+Second, you can use ePerl in conjunction with the shell I<here-document>
+technique from within your shell programs:
+
+  #!/bin/sh
+  ...
+  eperl [options] - <<EOS
+  foo
+  <: print "quux"; :>
+  quux
+  EOS
+  ...
+
+If you need to generate shell or other scripts with ePerl, i.e. you
+need a shebang line in the output of ePerl, you have to add a shebang
+line containing e.g. C<#!@prefix@/bin/eperl> first, because ePerl will
+strip the first line from the input if it is a shebang line. For example:
+
+  #!@prefix@/bin/eperl
+  #!/bin/sh
+  echo <: print "quux"; :>
+
+will result in the following output:
+
+  #!/bin/sh
+  echo quux
+
+Alternatively you can add a preprocessor comment in the first line:
+
+  #c This is a comment to preserve the shebang line in the following line
+  #!/bin/sh
+  echo <: print "quux"; :>
+
+And finally you can use ePerl directly from within Perl programs by the use of
+the Parse::ePerl(3) package (assuming that you have installed this also):
+
+  #!/path/to/perl
+  ...
+  use Parse::ePerl;
+  ...
+  $script = <<EOT;
+  foo
+  <: print "quux"; :>
+  quux
+  EOT
+  ...
+  $result = Parse::ePerl::Expand({
+      Script => $script,
+      Result => \$result,
+  });
+  ...
+  print $result;
+  ...
+
+See Parse::ePerl(3pm) for more details.
+
+=item I<CGI/1.1 compliant interface mode>
+
+This is the runtime mode where ePerl uses the CGI/1.1 interface of a webserver
+when used as a server-side scripting language. ePerl enters this
+mode automatically when the CGI/1.1 environment variable C<PATH_TRANSLATED> is
+set and its or the scripts filename does I<not> begin with the NPH prefix
+"F<nph->".  In this runtime mode it prefixes the resulting data with
+HTTP/1.0 (default) or HTTP/1.1 (if identified by the webserver) compliant
+response header lines.
+
+ePerl also recognizes HTTP header lines at the beginning of the script's
+generated data, for instance you can generate your own HTTP headers with
+
+   <? $url = "..";
+      print "Location: $url\n";
+      print "URI: $url\n\n"; !>
+   <html>
+   ...
+
+But notice that while you can output arbitrary headers, most webservers
+restrict the headers which are accepted via the CGI/1.1 interface. Usually you
+can provide only a few specific HTTP headers like C<Location> or C<Status>.
+If you need more control you have to use the NPH-CGI/1.1 interface mode.
+
+The default HTTP status is "200 OK". If your script's output starts with an HTTP status line
+(C<HTTP/1.0 123 Description> (or C</1.1>)), that line is used instead.
+
+Additionally ePerl provides a useful feature in this mode: It can switch its
+UID/GID to the owner of the script if the set-UID bit is set
+(see I<Security>).
+
+There are two commonly known ways of using this CGI/1.1 interface mode on the
+Web. First, you can use it to explicitly transform plain HTML files into
+CGI/1.1 scripts with a shebang (see above). For an Apache
+webserver, just put the following line as the first line of the file:
+
+  #!@prefix@/bin/eperl -mc
+
+Then rename the script from F<file.html> to F<file.cgi> and set mark it executable:
+
+  $ mv file.html file.cgi
+  $ chmod a+rx file.cgi
+
+Now make sure that Apache accepts F<file.cgi> as a CGI program by enabling CGI
+support for the directory where F<file.cgi> resides. For this add the line
+
+  Options +ExecCGI
+
+to the F<.htaccess> file in this directory. Finally make sure that Apache
+really recognizes the extension F<.cgi>. Perhaps you additionally have to add
+the following line to your F<httpd.conf> file:
+
+  AddHandler cgi-script .cgi
+
+Now you can use F<file.cgi> instead of F<file.html> and take advantage of the
+achieved programming capability by bristling F<file.cgi> with your Perl
+blocks (or the transformation into a CGI script would have been useless).
+
+Alternatively (or even additionally) a webmaster can enable ePerl support in a
+more seamless way by configuring ePerl as a real implicit server-side
+scripting language. This is done by assigning a MIME-type to the various valid
+ePerl file extensions and forcing all files with this MIME-type to be
+internally processed via the ePerl interpreter. You can accomplish this for
+Apache by adding the following to your F<httpd.conf> file
+
+  AddType      application/x-httpd-eperl  .phtml .eperl .epl
+  Action       application/x-httpd-eperl  /internal/cgi/eperl
+  ScriptAlias  /internal/cgi              /path/to/apache/cgi-bin
+
+and creating a copy of the F<eperl> program in your CGI-directory:
+
+  $ cp -p @prefix@/bin/eperl /path/to/apache/cgi-bin/eperl
+
+Now all files with the extensions F<.phtml>, F<.eperl> and F<.epl> are
+automatically processed by the ePerl interpreter. There is no need for a
+shebang or any locally-enabled CGI mode.
+
+One final hint: When you want to test your scripts offline, just run them with
+forced CGI/1.1 mode from your shell. But make sure you prepare all environment
+variables your script depends on, like C<QUERY_STRING> or C<PATH_INFO>:
+
+  $ export QUERY_STRING="key1=value1&key2=value2"
+  $ eperl -mc file.phtml
+
+
+=item I<NPH-CGI/1.1 compliant interface mode>
+
+This runtime mode is a special variant of the CGI/1.1 interface mode, because
+most webservers (e.g. Apache) provide it for special purposes.
+NPH stands for I<Non-Parsed-Header> and is usually used by the
+webserver when the filename of the CGI program is prefixed with C<nph->.
+In this mode the webserver does no processing on the HTTP response headers and
+no buffering of the resulting data, i.e. the CGI program actually has to
+provide a complete HTTP response itself. The advantage is that the program can
+generate arbitrary HTTP headers or MIME-encoded multi-block messages.
+
+So,
+above we have renamed the file to F<file.cgi> which restricted us a little
+bit. When we alternatively rename F<file.html> to F<nph-file.cgi> and force
+the NPH-CGI/1.1 interface mode via option B<-mn> then this file becomes a
+NPH-CGI/1.1 compliant program under Apache and other webservers. Now our
+script I<can> provide its own HTTP response (it doesn't I<need> to,
+because ePerl provides a default one if it is absent).
+
+  #!/path/to/bin/eperl -mn
+  <? print "HTTP/1.0 200 Ok\n";
+     print "X-MyHeader: Foo Bar Quux\n";
+     print "Content-type: text/html\n\n";
+  <html>
+  ...
+
+Expectedly, this can be also used with the implicit Server-Side Scripting
+Language technique. Put
+
+  AddType      application/x-httpd-eperl  .phtml .eperl .epl
+  Action       application/x-httpd-eperl  /internal/cgi/nph-eperl
+  ScriptAlias  /internal/cgi              /path/to/apache/cgi-bin
+
+into your F<httpd.conf> and run the command
+
+  $ cp -p @prefix@/bin/eperl /path/to/apache/cgi-bin/nph-eperl
+
+from your shell. I<This is the preferred way of using ePerl as a Server-Side
+Scripting Language, because it provides most flexibility.>
+
+=back
+
+=head2 Security
+
+When you are installing ePerl as a CGI/1.1 or NPH-CGI/1.1 compliant program
+(see above for detailed description of these modes) via
+
+  $ cp -p @prefix@/bin/eperl /path/to/apache/cgi-bin/eperl
+  $ chown root /path/to/apache/cgi-bin/eperl
+  $ chmod u+s  /path/to/apache/cgi-bin/eperl
+
+or
+
+  $ cp -p @prefix@/bin/eperl /path/to/apache/cgi-bin/nph-eperl
+  $ chown root /path/to/apache/cgi-bin/nph-eperl
+  $ chmod u+s  /path/to/apache/cgi-bin/nph-eperl
+
+i.e. with set-UID bit enabled for the B<root> user, ePerl can switch to the
+UID/GID of the I<script's owner>. Although this is a very useful feature for
+script programmers (because one no longer need to make auxiliary files
+world-readable and temporary files world-writable!), it can be to risky for
+you when you are paranoid about security of set-UID programs. If so, just don't
+install ePerl set-UID! This is the reason why ePerl is by
+default only installed as a stand-alone program which never needs this
+feature.
+
+For those of us who decided that this feature is essential, ePerl
+tries really hard to make it secure. The following steps have to be
+successfully passed before ePerl actually switches its UID/GID (in this
+order):
+
+=over 4
+
+=item 1. The script has to match the following extensions: F<.html>, F<.phtml>, F<.eperl>, F<.ephtml>, F<.epl>, F<.pl>, F<.cgi>
+
+=item 2. The UID of the calling process has to be a valid UID, i.e. it has to be found in passwd(5)
+
+=item 3. The UID of the calling process has to match the following users: @with_allowed_caller_uids@
+
+=item 4. The UID of the script owner has to be a valid UID, i.e. it has to be found in passwd(5)
+
+=item 5. The GID of the script group has to be a valid GID, i.e. it has to be found in group(5)
+
+=item 6. The script has to stay below the owner's home directory
+
+=back
+
+B<I<IF ANY ONE OF THOSE STEPS FAILS, NO UID/GID SWITCHING TAKES PLACE!>>.
+Additionally (if C<DO_ON_FAILED_STEP> was defined to C<STOP_AND_ERROR> in
+F<eperl_security.h>, which is not the default) ePerl can totally stop
+processing and display its error page.  This is for the really paranoid
+webmasters. Per default when any step failed the UID/GID switching is just
+disabled, but ePerl goes on with processing. Alternatively you can disable
+some steps at compile time. See F<eperl_security.h>.
+
+I<For security reasons, if the effective UID is that of root, the effectuve UID/GID is B<always> reset to the real UID/GID, regardless of the mode.>
+
+=head2 ePerl Preprocessor
+
+ePerl provides its own preprocessor, similar to the C preprocessor, which is either
+enabled manually via option B<-P>, or automatically when ePerl runs in
+(NPH-)CGI mode.  The following directives are supported:
+
+=over 4
+
+=item C<#include I<path>>
+
+The contents of I<path>, which can be either a relative or absolute path
+or a fully qualified HTTP URL, are read and preprocessed recursively.
+
+An absolute path is opened directly, relative paths are tried in the working directory
+and then in directories given by B<-I>.
+An HTTP URL is retrieved via a HTTP/1.0 request on the network,
+and 301/303 redirects are followed.
+
+While ePerl strictly preserves the line numbers when removing sprinklings
+to yield the plain Perl format, the preprocessor can't do
+this for this directive.  So, line numbers in error messages will be wrong.
+
+The security implications are obvious: This can run arbitrary code.
+You probably shouldn't use this if you don't implicitly trust the reply.
+C<#sinclude> is appropriate then.
+
+=item C<#sinclude I<path>>
+
+This is just like C<#include>, but all delimiters are removed.
+Thus, I<path> is reduced to only data, and no code.
+
+=item C<#if I<expr>>, C<#elsif I<expr>>, C<#else>, C<#endif>
+
+These implement a C-preprocessor-style C<#if>/C<#else>/C<#endif> construct,
+but I<expr> is a Perl expression evaluated at run-time.
+These are converted as follows (where F<BD>/F<ED> are the delimiters):
+
+  #if expr    → BD if (expr) { _ ED//
+  #elsif expr → BD } elsif (expr) { _ ED//
+  #else       → BD } else { _ ED//
+  #endif      → BD } _ ED//
+
+=item C<#c>
+
+Comment, discards everything up to and including the newline.
+
+=back
+
+=head2 Provided Functionality
+
+You can put really I<any> Perl code into the ePerl
+blocks which are valid to the Perl interpreter ePerl was linked with.
+ePerl does I<not> provide any special functionality inside these ePerl blocks,
+because Perl is already sophisticated enough ;-)
+
+Because you can use any valid Perl code you can
+use all available Perl 5 modules, even those which use shared
+objects. The Comprehensive Perl Archive Network
+L<http://www.perl.com/perl/CPAN> provides packages
+for use  both from within plain Perl scripts I<and> ePerl scripts.
+C<use name;> works as-expected.
+
+=head1 OPTIONS
+
+=over 4
+
+=item B<-d> I<name>=I<value>
+
+Sets a Perl variable in the package C<main> which can be referenced
+via C<$name> or more explicitly via C<$main::name>. This is equivalent to adding
+
+  <? $name = value; !>
+
+to the beginning of I<inputfile>. This option can occur more than once.
+
+=item B<-D> I<name>=I<value>
+
+Sets environment variable I<name> to I<value>,
+which can be referenced via C<$ENV{'I<NAME>'}>.
+This is equivalent to just running
+
+  $ name=value eperl ...
+
+This option can occur more than once.
+
+=item B<-B> I<begin_delimiter>
+=item B<-E> I<end_delimiter>
+
+Set the Perl block begin and end delimiter strings.
+Default delimiters are C<E<lt>?> & C<!E<gt>> for CGI modes and C<E<lt>:> &
+C<:E<gt>> otherwise.
+
+These may be of interest:
+
+=over 4
+
+=over 4
+
+=item C<E<lt>:> & C<:E<gt>>
+(the default ePerl stand-alone filtering mode delimiters)
+
+=item C<E<lt>?> & C<!E<gt>>
+(the default ePerl CGI interface mode delimiters)
+
+=item C<E<lt>script language='ePerl'E<gt>>  & C<E<lt>/scriptE<gt>>
+(standard HTML scripting language style)
+
+=item C<E<lt>script type="text/eperl"E<gt>> & C<E<lt>/scriptE<gt>>
+(forthcoming HTML3.2+ aka Cougar style)
+
+=item C<E<lt>eperlE<gt>> & C<E<lt>/eperlE<gt>>
+(HTML-like style)
+
+=item C<E<lt>!--#eperl code='> & C<' --E<gt>>
+(NeoScript and SSI style)
+
+=item C<E<lt>?> & C<E<gt>>
+(PHP/FI style; but this no longer recommended
+because it can lead to parsing problems. Should be used only for backward
+compatibility to old ePerl versions 1.x).
+
+=back
+
+=back
+
+=item B<-i>
+
+Forces the begin and end delimiters to be searched case-insensitively.  Use this
+when you are using delimiters like
+C<E<lt>ePerlE<gt>>...C<E<lt>/ePerlE<gt>> or other more textual ones.
+
+=item B<-m> I<mode>
+
+Forces ePerl to act in a specific runtime mode:
+stand-alone filter (B<-mf>), the CGI/1.1 interface (B<-mc>),
+or the NPH-CGI/1.1 interface (B<-mn>).
+
+=item B<-o> I<outputfile>
+
+Write to F<outputfile> instead of F<STDOUT> (C<-> specifies F<STDOUT> explicitly.)
+This path is relative to the directory containing I<inputfile> in the CGI modes.
+
+=item B<-k>
+
+Don't change the working directory.
+By default, ePerl will change to the directory containing I<inputfile>.
+
+=item B<-x>
+
+Output the internally created Perl script to
+the console (F</dev/tty>) before executing it.
+
+=item B<-I> I<directory>
+
+Specifies a directory which where C<#include> and C<#sinclude>
+files are searched, and which is to be added to Perl C<@INC>.  This
+option can occur more than once.
+
+=item B<-P>
+
+Enable the special ePerl Preprocessor (see above). This option is
+enabled for all CGI modes automatically.
+
+=item B<-C>
+
+This enables the HTML entity conversion for ePerl blocks. This option is
+automatically forced in CGI modes.
+
+The solved problem here is the following: When you use ePerl as a
+server-side-scripting-language for HTML pages and you edit your ePerl source
+files via a HTML editor, it's likely that it translates some
+entered characters into HTML entities, like C<E<lt>> to C<&lt;>.
+This leads to invalid Perl code inside ePerl blocks. Using this option, the ePerl parser
+automatically converts all entities found inside ePerl blocks back to plain
+CP-1252 characters, so the Perl interpreter again receives valid code blocks.
+
+=item B<-L>
+
+This enables the line continuation character C<\> (backslash) outside
+ePerl blocks. With this option you can spread one-line data over more lines.
+But use with care: This option changes your data (outside ePerl blocks).
+Usually ePerl really pass through all surrounding data as raw data. With this
+option the newlines have new semantics.
+
+=item B<-T>
+
+This enabled Perl's I<Tainting mode> where the Perl interpreter takes special
+precautions called "taint checks" to prevent both obvious and subtle traps.  See
+perlsec(1) for more details.
+
+=item B<-w>
+
+This enables Warnings where the Perl interpreter produces some lovely
+diagnostics. See perldiag(1) for more details.
+
+=item B<-c>
+
+This only runs a syntax check, like C<perl -c>.
+
+=item B<-r>
+
+This copies the ePerl README to F<STDOUT>.
+
+=item B<-l>
+
+This copies the ePerl licences to F<STDOUT>.
+
+=item B<-v>
+
+This shows ePerl version information to F<STDOUT>.
+
+=item B<-V>
+
+B<-v> + shows the Perl compilation parameters.
+
+=back
+
+=head1 ENVIRONMENT
+
+=head2 Used Variables
+
+=over 4
+
+=item C<PATH_TRANSLATED>
+
+This CGI/1.1 variable is used to determine the source file when ePerl operates
+as a NPH-CGI/1.1 program under the environment of a webserver.
+
+=back
+
+=head2 Provided Variables
+
+=over 4
+
+=item C<SCRIPT_SRC_PATH>
+
+The absolute pathname of the script. Use this when you want to
+directly access the script from within itself, for instance to do
+stat(2) and other calls.
+
+=item C<SCRIPT_SRC_PATH_DIR>
+
+The directory part of C<SCRIPT_SRC_PATH>. Use this one when you want to
+directly access other files residing in the same directory as the script, for
+instance to read config files, etc.
+
+=item C<SCRIPT_SRC_PATH_FILE>
+
+The filename part of C<SCRIPT_SRC_PATH>. Use this one when you need the basename
+of the script, for instance for relative self-references through URLs.
+
+=item C<SCRIPT_SRC_URL>
+
+The fully-qualified URL of the script.
+
+=item C<SCRIPT_SRC_URL_DIR>
+
+The directory part of C<SCRIPT_SRC_URL>.
+
+=item C<SCRIPT_SRC_URL_FILE>
+
+The filename part of C<SCRIPT_SRC_URL>.
+Same as C<SCRIPT_SRC_PATH_FILE>, but provided for consistency.
+
+=item C<SCRIPT_SRC_SIZE>
+
+The filesize of the script, in bytes.
+
+=item C<SCRIPT_SRC_MODIFIED>
+
+The last modification time of the script, in seconds since epoch.
+
+=item C<SCRIPT_SRC_MODIFIED_CTIME>
+
+The last modification time of the script, in ctime(3) format (I<WDAY MMM DD
+HH:MM:SS YYYY>).
+
+=item C<SCRIPT_SRC_MODIFIED_ISOTIME>
+
+The last modification time of the script, in German format (I<DD-MM-YYYY
+HH:MM>).
+
+=item C<SCRIPT_SRC_OWNER>
+
+The username of the script owner or C<unknown-uid-I<123>>.
+
+=item C<VERSION_INTERPRETER>
+
+The ePerl identification string.
+
+=item C<VERSION_LANGUAGE>
+
+The identification string of the Perl interpreter.
+
+=back
+
+=head2 Provided Built-In Images
+
+The following built-in images can be accessed via URL
+C</url/to/nph-eperl/>I<NAME>C<.gif>:
+
+=over 4
+
+=item C<logo.gif>
+
+The standard ePerl logo. Please do not include this one on your website.
+
+=item C<powered.gif>
+
+The "I<powered by ePerl 2.2>" logo. Feel free to use this on your website.
+
+=back
+
+=head1 AUTHOR
+
+  Ralf S. Engelschall
+  rse@engelschall.com
+  www.engelschall.com
+
+=head1 SEE ALSO
+
+Parse::ePerl(3).
+
+Web-References:
+
+  Perl:   perl(1),  http://www.perl.com/
+  ePerl:  eperl(1), http://sr.ht/~nabijaczleweli/ossp
+  Apache: httpd(8), http://www.apache.org/
+
+=cut

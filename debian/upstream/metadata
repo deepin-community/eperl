@@ -1,8 +1,7 @@
-%YAML 1.1
----
-# https://wiki.debian.org/UpstreamMetadata
-Changelog: http://cvs.ossp.org/pkg/tool/eperl/ChangeLog
-Contact:  Ralf S. Engelschall <rse@engelschall.com>
-Name: Embedded Perl Language
-Homepage: http://www.ossp.org/pkg/tool/eperl/
-Repository-Browse: http://cvs.ossp.org/dir?d=ossp-pkg/eperl
+Bug-Database: https://todo.sr.ht/~nabijaczleweli/ossp
+Bug-Submit: https://todo.sr.ht/~nabijaczleweli/ossp
+Changelog: https://git.sr.ht/~nabijaczleweli/ossp-eperl/refs
+Donation: https://liberapay.com/nabijaczleweli
+Repository: https://git.sr.ht/~nabijaczleweli/ossp-eperl
+Repository-Browse: https://git.sr.ht/~nabijaczleweli/ossp-eperl
+Security-Contact: mailto:nabijaczleweli@nabijaczleweli.xyz

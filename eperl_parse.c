@@ -1,374 +1,263 @@
-/*
-**        ____           _ 
-**    ___|  _ \ ___ _ __| |
-**   / _ \ |_) / _ \ '__| |
-**  |  __/  __/  __/ |  | |
-**   \___|_|   \___|_|  |_|
-** 
-**  ePerl -- Embedded Perl 5 Language
-**
-**  ePerl interprets an ASCII file bristled with Perl 5 program statements
-**  by evaluating the Perl 5 code while passing through the plain ASCII
-**  data. It can operate both as a standard Unix filter for general file
-**  generation tasks and as a powerful Webserver scripting language for
-**  dynamic HTML page programming. 
-**
-**  ======================================================================
-**
+/* SPDX-License-Identifier: Artistic-1.0-Perl OR GPL-2.0-only
 **  Copyright (c) 1996,1997,1998 Ralf S. Engelschall <rse@engelschall.com>
-**
-**  This program is free software; it may be redistributed and/or modified
-**  only under the terms of either the Artistic License or the GNU General
-**  Public License, which may be found in the ePerl source distribution.
-**  Look at the files ARTISTIC and COPYING or run ``eperl -l'' to receive
-**  a built-in copy of both license files.
-**
-**  This program is distributed in the hope that it will be useful, but
-**  WITHOUT ANY WARRANTY; without even the implied warranty of
-**  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See either the
-**  Artistic License or the GNU General Public License for more details.
-**
-**  ======================================================================
-**
-**  eperl_parse.c -- ePerl parser stuff
 */
 
 
-#include "eperl_config.h"
-#include "eperl_global.h"
-#include "eperl_proto.h"
+#include "eperl.h"
+#include <errno.h>
 
+
+bool        ePerl_line_continuation         = false;
+char       *ePerl_ErrorString               = NULL;
 
 /*
-**
-**  Static Data
-**
+**  save ePerl error string
 */
-
-char       *ePerl_begin_delimiter           = NULL;
-char       *ePerl_end_delimiter             = NULL;
-int         ePerl_case_sensitive_delimiters = TRUE;
-int         ePerl_convert_entities          = FALSE;
-int         ePerl_line_continuation         = FALSE;
-static char ePerl_ErrorString[1024]         = "";
-
-/*
-**
-**  Functions
-**
-*/
-
-/*
-**  set ePerl error string
-*/
-void ePerl_SetError(char *str, ...)
+void ePerl_SetError(const char *str, ...)
 {
     va_list ap;
-
     va_start(ap, str);
-    vsprintf(ePerl_ErrorString, str, ap);
+    free(ePerl_ErrorString);
+    if (vasprintf(&ePerl_ErrorString, str, ap) == -1)
+        ePerl_ErrorString = NULL;
     va_end(ap);
-    return;
-}
-
-/*
-**  get ePerl error string
-*/
-char *ePerl_GetError(void)
-{
-    return ePerl_ErrorString;
-}
-
-/*
-**  fprintf for internal buffer 
-*/
-char *ePerl_fprintf(char *cpOut, char *str, ...)
-{
-    va_list ap;
-
-    va_start(ap, str);
-    vsprintf(cpOut, str, ap);
-    va_end(ap);
-    return cpOut+strlen(cpOut);
-}
-
-/*
-**  fwrite for internal buffer 
-*/
-char *ePerl_fwrite(char *cpBuf, int nBuf, int cNum, char *cpOut)
-{
-    char *cp;
-    int n;
-
-    n = nBuf*cNum;
-    (void)strncpy(cpOut, cpBuf, n);
-    cp = cpOut + n;
-    *cp = NUL;
-    return cp;
 }
 
 /*
 **  fwrite for internal buffer WITH character escaping
 */
-char *ePerl_Efwrite(char *cpBuf, int nBuf, int cNum, char *cpOut)
+static void ePerl_Efwrite(const char *cpI, size_t nBuf, size_t cNum, FILE *output)
 {
-    char *cpI;
-    char *cpO;
+    nBuf *= cNum;
+    char orig = cpI[nBuf];
+    ((char *)cpI)[nBuf] = '\0';
+    while (nBuf) {
+        size_t literal = strcspn(cpI, "\"@$\\\t\n");
+        fwrite(cpI, 1, literal, output);
+        cpI += literal, nBuf -= literal;
 
-    for (cpI = cpBuf, cpO = cpOut; cpI < (cpBuf+(nBuf*cNum)); ) {
-        switch (*cpI) {
-            case '"':  *cpO++ = '\\'; *cpO++ = *cpI++;     break;
-            case '@':  *cpO++ = '\\'; *cpO++ = *cpI++;     break;
-            case '$':  *cpO++ = '\\'; *cpO++ = *cpI++;     break;
-            case '\\': *cpO++ = '\\'; *cpO++ = *cpI++;     break;
-            case '\t': *cpO++ = '\\'; *cpO++ = 't'; cpI++; break;
-            case '\n': *cpO++ = '\\'; *cpO++ = 'n'; cpI++; break;
-            default: *cpO++ = *cpI++;
-        }
+        while (nBuf)
+            switch (*cpI) {
+                case '"': case '@': case '$': case '\\':
+                    fputc('\\', output); fputc(*cpI,  output); ++cpI, --nBuf; break;
+                case '\t':               fputs("\\t", output); ++cpI, --nBuf; break;
+                case '\n':               fputs("\\n", output); ++cpI, --nBuf; break;
+                default: goto break2;
+            }
+break2:;
     }
-    *cpO = NUL;
-    return cpO;
+    fwrite(cpI, 1, nBuf, output);
+    ((char *)cpI)[nBuf] = orig;
 }
 
 
 /*
-**  fwrite for internal buffer WITH HTML entity conversion
+**  fwrite for internal buffer WITH HTML entity conversion to CP-1252
 */
-
+#define HTML2CHAR_MIN 2
+#define HTML2CHAR_MAX 6
 struct html2char {
-    char *h;
+    char h[HTML2CHAR_MAX];
     char c;
 };
-
-static struct html2char html2char[] = {
-    { "copy",   '©' },    /* Copyright */
-    { "die",    '¨' },    /* Diæresis / Umlaut */
-    { "laquo",  '«' },    /* Left angle quote, guillemot left */
-    { "not",    '¬' },    /* Not sign */
-    { "ordf",   'ª' },    /* Feminine ordinal */
-    { "sect",   '§' },    /* Section sign */
-    { "um",     '¨' },    /* Diæresis / Umlaut */
-    { "AElig",  'Æ' },    /* Capital AE ligature */
-    { "Aacute", 'Á' },    /* Capital A, acute accent */
-    { "Acirc",  'Â' },    /* Capital A, circumflex */
-    { "Agrave", 'À' },    /* Capital A, grave accent */
-    { "Aring",  'Å' },    /* Capital A, ring */
-    { "Atilde", 'Ã' },    /* Capital A, tilde */
-    { "Auml",   'Ä' },    /* Capital A, diæresis / umlaut */
-    { "Ccedil", 'Ç' },    /* Capital C, cedilla */
-    { "ETH",    'Ð' },    /* Capital Eth, Icelandic */
-    { "Eacute", 'É' },    /* Capital E, acute accent */
-    { "Ecirc",  'Ê' },    /* Capital E, circumflex */
-    { "Egrave", 'È' },    /* Capital E, grave accent */
-    { "Euml",   'Ë' },    /* Capital E, diæresis / umlaut */
-    { "Iacute", 'Í' },    /* Capital I, acute accent */
-    { "Icirc",  'Î' },    /* Capital I, circumflex */
-    { "Igrave", 'Ì' },    /* Capital I, grave accent */
-    { "Iuml",   'Ï' },    /* Capital I, diæresis / umlaut */
-    { "Ntilde", 'Ñ' },    /* Capital N, tilde */
-    { "Oacute", 'Ó' },    /* Capital O, acute accent */
-    { "Ocirc",  'Ô' },    /* Capital O, circumflex */
-    { "Ograve", 'Ò' },    /* Capital O, grave accent */
-    { "Oslash", 'Ø' },    /* Capital O, slash */
-    { "Otilde", 'Õ' },    /* Capital O, tilde */
-    { "Ouml",   'Ö' },    /* Capital O, diæresis / umlaut */
-    { "THORN",  'Þ' },    /* Capital Thorn, Icelandic */
-    { "Uacute", 'Ú' },    /* Capital U, acute accent */
-    { "Ucirc",  'Û' },    /* Capital U, circumflex */
-    { "Ugrave", 'Ù' },    /* Capital U, grave accent */
-    { "Uuml",   'Ü' },    /* Capital U, diæresis / umlaut */
-    { "Yacute", 'Ý' },    /* Capital Y, acute accent */
-    { "aacute", 'ß' },    /* Small a, acute accent */
-    { "acirc",  'â' },    /* Small a, circumflex */
-    { "acute",  '´' },    /* Acute accent */
-    { "aelig",  'æ' },    /* Small ae ligature */
-    { "agrave", 'à' },    /* Small a, grave accent */
-    { "amp",    '&' },    /* Ampersand */
-    { "aring",  'å' },    /* Small a, ring */
-    { "atilde", 'ã' },    /* Small a, tilde */
-    { "auml",   'ä' },    /* Small a, diæresis / umlaut */
-    { "brkbar", '¦' },    /* Broken vertical bar */
-    { "brvbar", '¦' },    /* Broken vertical bar */
-    { "ccedil", 'ç' },    /* Small c, cedilla */
-    { "cedil",  '¸' },    /* Cedilla */
-    { "cent",   '¢' },    /* Cent sign */
-    { "curren", '¤' },    /* General currency sign */
-    { "deg",    '°' },    /* Degree sign */
-    { "divide", '÷' },    /* Division sign */
-    { "eacute", 'é' },    /* Small e, acute accent */
-    { "ecirc",  'ê' },    /* Small e, circumflex */
-    { "egrave", 'è' },    /* Small e, grave accent */
-    { "eth",    'ð' },    /* Small eth, Icelandic */
-    { "euml",   'ë' },    /* Small e, diæresis / umlaut */
-    { "frac12", '½' },    /* Fraction one-half */
-    { "frac14", '¼' },    /* Fraction one-fourth */
-    { "frac34", '¾' },    /* Fraction three-fourths */
-    { "gt",     '>' },    /* Greater than */
-    { "hibar",  '¯' },    /* Macron accent */
-    { "iacute", 'í' },    /* Small i, acute accent */
-    { "icirc",  'î' },    /* Small i, circumflex */
-    { "iexcl",  '¡' },    /* Inverted exclamation */
-    { "igrave", 'ì' },    /* Small i, grave accent */
-    { "iquest", '¿' },    /* Inverted question mark */
-    { "iuml",   'ï' },    /* Small i, diæresis / umlaut */
-    { "lt",     '<' },    /* Less than */
-    { "macr",   '¯' },    /* Macron accent */
-    { "micro",  'µ' },    /* Micro sign */
-    { "middot", '·' },    /* Middle dot */
-    { "nbsp",   ' ' },    /* Non-breaking Space */
-    { "ntilde", 'ñ' },    /* Small n, tilde */
-    { "oacute", 'ó' },    /* Small o, acute accent */
-    { "ocirc",  'ô' },    /* Small o, circumflex */
-    { "ograve", 'ò' },    /* Small o, grave accent */
-    { "ordm",   'º' },    /* Masculine ordinal */
-    { "oslash", 'ø' },    /* Small o, slash */
-    { "otilde", 'õ' },    /* Small o, tilde */
-    { "ouml",   'ö' },    /* Small o, diæresis / umlaut */
-    { "para",   '¶' },    /* Paragraph sign */
-    { "plusmn", '±' },    /* Plus or minus */
-    { "pound",  '£' },    /* Pound sterling */
-    { "quot",   '"' },    /* Quotation mark */
-    { "raquo",  '»' },    /* Right angle quote, guillemot right */
-    { "reg",    '®' },    /* Registered trademark */
-    { "shy",    '­' },    /* Soft hyphen */
-    { "sup1",   '¹' },    /* Superscript one */
-    { "sup2",   '²' },    /* Superscript two */
-    { "sup3",   '³' },    /* Superscript three */
-    { "szlig",  'ß' },    /* Small sharp s, German sz */
-    { "thorn",  'þ' },    /* Small thorn, Icelandic */
-    { "times",  '×' },    /* Multiply sign */
-    { "uacute", 'ú' },    /* Small u, acute accent */
-    { "ucirc",  'û' },    /* Small u, circumflex */
-    { "ugrave", 'ù' },    /* Small u, grave accent */
-    { "uuml",   'ü' },    /* Small u, diæresis / umlaut */
-    { "yacute", 'ý' },    /* Small y, acute accent */
-    { "yen",    '¥' },    /* Yen sign */
-    { "yuml",'\255' },    /* Small y, diæresis / umlaut */
-    { NULL, NUL }
+static const struct html2char html2char_2[] = {
+    { "gt",      '>'    },    /* Greater than */
+    { "lt",      '<'    },    /* Less than */
+    { "um",      '\xA8' },    /* DiÃ¦resis / Umlaut */
 };
-
-char *ePerl_Cfwrite(char *cpBuf, int nBuf, int cNum, char *cpOut)
+static const struct html2char html2char_3[] = {
+    { "ETH",     '\xD0' },    /* Capital Eth, Icelandic */
+    { "amp",     '&'    },    /* Ampersand */
+    { "deg",     '\xB0' },    /* Degree sign */
+    { "die",     '\xA8' },    /* DiÃ¦resis / Umlaut */
+    { "eth",     '\xF0' },    /* Small eth, Icelandic */
+    { "not",     '\xAC' },    /* Not sign */
+    { "reg",     '\xAE' },    /* Registered trademark */
+    { "shy",     '\xAD' },    /* Soft hyphen */
+    { "yen",     '\xA5' },    /* Yen sign */
+};
+static const struct html2char html2char_4[] = {
+    { "Auml",    '\xC4' },    /* Capital A, diÃ¦resis / umlaut */
+    { "Euml",    '\xCB' },    /* Capital E, diÃ¦resis / umlaut */
+    { "Iuml",    '\xCF' },    /* Capital I, diÃ¦resis / umlaut */
+    { "Ouml",    '\xD6' },    /* Capital O, diÃ¦resis / umlaut */
+    { "Uuml",    '\xDC' },    /* Capital U, diÃ¦resis / umlaut */
+    { "auml",    '\xE4' },    /* Small a, diÃ¦resis / umlaut */
+    { "cent",    '\xA2' },    /* Cent sign */
+    { "copy",    '\xA9' },    /* Copyright */
+    { "euml",    '\xEB' },    /* Small e, diÃ¦resis / umlaut */
+    { "iuml",    '\xEF' },    /* Small i, diÃ¦resis / umlaut */
+    { "macr",    '\xAF' },    /* Macron accent */
+    { "nbsp",    '\x20' },    /* Non-breaking Space */
+    { "ordf",    '\xAA' },    /* Feminine ordinal */
+    { "ordm",    '\xBA' },    /* Masculine ordinal */
+    { "ouml",    '\xF6' },    /* Small o, diÃ¦resis / umlaut */
+    { "para",    '\xB6' },    /* Paragraph sign */
+    { "quot",    '"'    },    /* Quotation mark */
+    { "sect",    '\xA7' },    /* Section sign */
+    { "sup1",    '\xB9' },    /* Superscript one */
+    { "sup2",    '\xB2' },    /* Superscript two */
+    { "sup3",    '\xB3' },    /* Superscript three */
+    { "uuml",    '\xFC' },    /* Small u, diÃ¦resis / umlaut */
+    { "yuml",    '\xFF' },    /* Small y, diÃ¦resis / umlaut */
+};
+static const struct html2char html2char_5[] = {
+    { "AElig",   '\xC6' },    /* Capital AE ligature */
+    { "Acirc",   '\xC2' },    /* Capital A, circumflex */
+    { "Aring",   '\xC5' },    /* Capital A, ring */
+    { "Ecirc",   '\xCA' },    /* Capital E, circumflex */
+    { "Icirc",   '\xCE' },    /* Capital I, circumflex */
+    { "Ocirc",   '\xD4' },    /* Capital O, circumflex */
+    { "THORN",   '\xDE' },    /* Capital Thorn, Icelandic */
+    { "Ucirc",   '\xDB' },    /* Capital U, circumflex */
+    { "acirc",   '\xE2' },    /* Small a, circumflex */
+    { "acute",   '\xB4' },    /* Acute accent */
+    { "aelig",   '\xE6' },    /* Small ae ligature */
+    { "aring",   '\xE5' },    /* Small a, ring */
+    { "cedil",   '\xB8' },    /* Cedilla */
+    { "ecirc",   '\xEA' },    /* Small e, circumflex */
+    { "hibar",   '\xAF' },    /* Macron accent */
+    { "icirc",   '\xEE' },    /* Small i, circumflex */
+    { "iexcl",   '\xA1' },    /* Inverted exclamation */
+    { "laquo",   '\xAB' },    /* Left angle quote, guillemot left */
+    { "micro",   '\xB5' },    /* Micro sign */
+    { "ocirc",   '\xF4' },    /* Small o, circumflex */
+    { "pound",   '\xA3' },    /* Pound sterling */
+    { "raquo",   '\xBB' },    /* Right angle quote, guillemot right */
+    { "szlig",   '\xDF' },    /* Small sharp s, German sz */
+    { "thorn",   '\xFE' },    /* Small thorn, Icelandic */
+    { "times",   '\xD7' },    /* Multiply sign */
+    { "ucirc",   '\xFB' },    /* Small u, circumflex */
+};
+static const struct html2char html2char_6[] = {
+    { "Aacute",  '\xC1' },    /* Capital A, acute accent */
+    { "Agrave",  '\xC0' },    /* Capital A, grave accent */
+    { "Atilde",  '\xC3' },    /* Capital A, tilde */
+    { "Ccedil",  '\xC7' },    /* Capital C, cedilla */
+    { "Eacute",  '\xC9' },    /* Capital E, acute accent */
+    { "Egrave",  '\xC8' },    /* Capital E, grave accent */
+    { "Iacute",  '\xCD' },    /* Capital I, acute accent */
+    { "Igrave",  '\xCC' },    /* Capital I, grave accent */
+    { "Ntilde",  '\xD1' },    /* Capital N, tilde */
+    { "Oacute",  '\xD3' },    /* Capital O, acute accent */
+    { "Ograve",  '\xD2' },    /* Capital O, grave accent */
+    { "Oslash",  '\xD8' },    /* Capital O, slash */
+    { "Otilde",  '\xD5' },    /* Capital O, tilde */
+    { "Uacute",  '\xDA' },    /* Capital U, acute accent */
+    { "Ugrave",  '\xD9' },    /* Capital U, grave accent */
+    { "Yacute",  '\xDD' },    /* Capital Y, acute accent */
+    { "aacute",  '\xDF' },    /* Small a, acute accent */
+    { "agrave",  '\xE0' },    /* Small a, grave accent */
+    { "atilde",  '\xE3' },    /* Small a, tilde */
+    { "brkbar",  '\xA6' },    /* Broken vertical bar */
+    { "brvbar",  '\xA6' },    /* Broken vertical bar */
+    { "ccedil",  '\xE7' },    /* Small c, cedilla */
+    { "curren",  '\xA4' },    /* General currency sign */
+    { "divide",  '\xF7' },    /* Division sign */
+    { "eacute",  '\xE9' },    /* Small e, acute accent */
+    { "egrave",  '\xE8' },    /* Small e, grave accent */
+    { "frac12",  '\xBD' },    /* Fraction one-half */
+    { "frac14",  '\xBC' },    /* Fraction one-fourth */
+    { "frac34",  '\xBE' },    /* Fraction three-fourths */
+    { "iacute",  '\xED' },    /* Small i, acute accent */
+    { "igrave",  '\xEC' },    /* Small i, grave accent */
+    { "iquest",  '\xBF' },    /* Inverted question mark */
+    { "middot",  '\xB7' },    /* Middle dot */
+    { "ntilde",  '\xF1' },    /* Small n, tilde */
+    { "oacute",  '\xF3' },    /* Small o, acute accent */
+    { "ograve",  '\xF2' },    /* Small o, grave accent */
+    { "oslash",  '\xF8' },    /* Small o, slash */
+    { "otilde",  '\xF5' },    /* Small o, tilde */
+    { "plusmn",  '\xB1' },    /* Plus or minus */
+    { "uacute",  '\xFA' },    /* Small u, acute accent */
+    { "ugrave",  '\xF9' },    /* Small u, grave accent */
+    { "yacute",  '\xFD' },    /* Small y, acute accent */
+};
+static const struct {
+    const struct html2char *h2c;
+    size_t                  h2cn;
+} html2chars[] = {
+    {html2char_2, sizeof(html2char_2) / sizeof(*html2char_2)},
+    {html2char_3, sizeof(html2char_3) / sizeof(*html2char_3)},
+    {html2char_4, sizeof(html2char_4) / sizeof(*html2char_4)},
+    {html2char_5, sizeof(html2char_5) / sizeof(*html2char_5)},
+    {html2char_6, sizeof(html2char_6) / sizeof(*html2char_6)},
+};
+static int html2char_cmp(const void *lhs, const void *rhs)
 {
-    char *cpI;
-    char *cpO;
-    int i;
-    int n;
-    char *cpE;
+    return memcmp(((const struct html2char *)lhs)->h, ((const struct html2char *)rhs)->h, HTML2CHAR_MAX);
+}
 
-    cpI = cpBuf;
-    cpO = cpOut;
-    cpE = cpBuf+(nBuf*cNum);
-    while (cpI < cpE) {
-        if (*cpI == '&') {
-            for (i = 0; html2char[i].h != NULL; i++) {
-                n = strlen(html2char[i].h);
-                if (cpI+1+n+1 < cpE) {
-                    if (*(cpI+1+n) == ';') {
-                        if (strncmp(cpI+1, html2char[i].h, n) == 0) {
-                            *cpO++ = html2char[i].c;
-                            cpI += 1+n+1;
-                            continue;
-                        }
-                    }
-                }
-            }
+static void ePerl_Cfwrite(const char *cpBuf, size_t nBuf, size_t cNum, FILE *output)
+{
+    nBuf *= cNum;
+
+    for (char *amp; (amp = memchr(cpBuf, '&', nBuf)); ) {
+        fwrite(cpBuf, 1, amp - cpBuf, output);
+        nBuf -= amp - cpBuf;
+        cpBuf = amp;
+
+        char *semi = memchr(cpBuf, ';', nBuf);
+        if (!semi)
+            break;
+        ++semi;
+        nBuf -= semi - cpBuf;
+        cpBuf = semi;
+        size_t namelen = semi - amp - 2;
+        if (namelen < HTML2CHAR_MIN || namelen > HTML2CHAR_MAX) {
+        nomatch:
+            fwrite(amp, 1, semi - amp, output);
+            continue;
         }
-        *cpO++ = *cpI++;
+
+        struct html2char key = {0};
+        memcpy(key.h, amp + 1, namelen);
+        struct html2char *ent =
+            bsearch(&key, html2chars[namelen - HTML2CHAR_MIN].h2c, html2chars[namelen - HTML2CHAR_MIN].h2cn, sizeof(struct html2char), html2char_cmp);
+        if (!ent)
+            goto nomatch;
+        fputc(ent->c, output);
     }
-    *cpO = NUL;
-    return cpO;
+    fwrite(cpBuf, 1, nBuf, output);
 }
 
 
 /*
-**
-**  Own string functions with maximum length (n) support 
-**
+**  memmem() but case-insensitive; basically equivalent to strncasestr()
 */
-
-char *strnchr(char *buf, char chr, int n)
+void *memcasemem(const void *buf, size_t n, const void *str, size_t len)
 {
-    char *cp;
-    char *cpe;
-
-    for (cp = buf, cpe = buf+n-1; cp <= cpe; cp++) {
-        if (*cp == chr)
-            return cp;
-    }
-    return NULL;
-}
-
-char *strnstr(char *buf, char *str, int n)
-{
-    char *cp;
-    char *cpe;
-    int len;
-    
-    len = strlen(str);
-    for (cp = buf, cpe = buf+n-len; cp <= cpe; cp++) {
-        if (strncmp(cp, str, len) == 0)
-            return cp;
-    }
-    return NULL;
-}
-
-char *strncasestr(char *buf, char *str, int n)
-{
-    char *cp;
-    char *cpe;
-    int len;
-    
-    len = strlen(str);
-    for (cp = buf, cpe = buf+n-len; cp <= cpe; cp++) {
+    for (const char *cp = buf, *cpe = buf + n - len; cp <= cpe; ++cp)
         if (strncasecmp(cp, str, len) == 0)
-            return cp;
-    }
+            return (void *)cp;
     return NULL;
-}
-
-char *strndup(char *buf, int n)
-{
-    char *cp;
-
-    cp = (char *)malloc(n+1);
-    strncpy(cp, buf, n);
-    return cp;
 }
 
 
 /*
-**  convert buffer from bristled format to plain format
+**  convert buffer from sprinkled format to plain format
 */
-char *ePerl_Bristled2Plain(char *cpBuf)
+char *ePerl_Sprinkled2Plain(const char *cpBuf, const char *ePerl_begin_delimiter, const char *ePerl_end_delimiter, bool ePerl_case_sensitive_delimiters, bool ePerl_convert_entities)
 {
-    char *rc;
     char *cpOutBuf = NULL;
-    char *cpOut = NULL;
-    char *cps, *cpe;
-    char *cps2, *cpe2;
-    int nBuf;
-    char *cpEND;
-    int n;
+    size_t nOutBuf = 0;
+    const char *cps, *cpe;
+    const char *cps2, *cpe2;
+    size_t ePerl_begin_delimiter_len = strlen(ePerl_begin_delimiter);
+    size_t ePerl_end_delimiter_len   = strlen(ePerl_end_delimiter);
 
-    if (strlen(cpBuf) == 0) {
+    if (!*cpBuf) {
         /* make sure we return a buffer which the caller can free() */
-        cpOutBuf = (char *)malloc(sizeof(char) * 1);
-        *cpOutBuf = NUL;
-        return cpOutBuf;
+        return strdup("");
     }
 
-    nBuf = strlen(cpBuf);
-    cpEND = cpBuf+nBuf;
+    const char *cpEND = cpBuf+strlen(cpBuf);
 
-    /* allocate memory for the Perl code */
-    n = sizeof(char) * nBuf * 10;
-    if (nBuf < 1024)
-        n = 16384;
-    if ((cpOutBuf = (char *)malloc(n)) == NULL) {
-        ePerl_SetError("Cannot allocate %d bytes of memory", n);
-        CU(NULL);
+    FILE *output = open_memstream(&cpOutBuf, &nOutBuf);
+    if (!output) {
+        ePerl_SetError("Cannot allocate memstream: %s", strerror(errno));
+        return NULL;
     }
-    cpOut = cpOutBuf;
 
     /* now step through the file and convert it to legal Perl code.
        This is a bit complicated because we have to make sure that
@@ -376,173 +265,133 @@ char *ePerl_Bristled2Plain(char *cpBuf)
        characters could also occur inside the Perl code! */
     cps = cpBuf;
     while (cps < cpEND) {
+        cpe = (ePerl_case_sensitive_delimiters ? memmem : memcasemem)(cps, cpEND - cps, ePerl_begin_delimiter, ePerl_begin_delimiter_len);
+        if (cpe == NULL)
+            cpe = cpEND;
 
-        if (ePerl_case_sensitive_delimiters)
-            cpe = strnstr(cps, ePerl_begin_delimiter, cpEND-cps);
-        else
-            cpe = strncasestr(cps, ePerl_begin_delimiter, cpEND-cps);
-        if (cpe == NULL) {
-
-            /* there are no more ePerl blocks, so
-               just encapsulate the remaining contents into
-               Perl print constructs */
-
-            if (cps < cpEND) {
-                cps2 = cps;
-                /* first, do all complete lines */
-                while (cps2 < cpEND && (cpe2 = strnchr(cps2, '\n', cpEND-cps2)) != NULL) {
-                    if (ePerl_line_continuation && cps < cpe2 && *(cpe2-1) == '\\') {
-                        if (cpe2-1-cps2 > 0) {
-                            cpOut = ePerl_fprintf(cpOut, "print \"");
-                            cpOut = ePerl_Efwrite(cps2, cpe2-1-cps2, 1, cpOut);
-                            cpOut = ePerl_fprintf(cpOut, "\";");
-                        }
-                        cpOut = ePerl_fprintf(cpOut, "\n");
-                    }
-                    else {
-                        cpOut = ePerl_fprintf(cpOut, "print \"");
-                        cpOut = ePerl_Efwrite(cps2, cpe2-cps2, 1, cpOut);
-                        cpOut = ePerl_fprintf(cpOut, "\\n\";\n");
-                    }
-                    cps2 = cpe2+1;
+        /* first, encapsulate the content from current pos
+           up to the begin of the ePerl block as print statements */
+        cps2 = cps;
+        /* first, do all complete lines */
+        while ((cpe2 = memchr(cps2, '\n', cpe-cps2)) != NULL) {
+            if (ePerl_line_continuation && cps < cpe2 && *(cpe2-1) == '\\') {
+                if (cpe2-1-cps2 > 0) {
+                    fputs("print \"", output);
+                    ePerl_Efwrite(cps2, cpe2-1-cps2, 1, output);
+                    fputs("\";", output);
                 }
-                /* then do the remainder which is not
-                   finished by a newline */
-                if (cpEND > cps2) {
-                    cpOut = ePerl_fprintf(cpOut, "print \"");
-                    cpOut = ePerl_Efwrite(cps2, cpEND-cps2, 1, cpOut);
-                    cpOut = ePerl_fprintf(cpOut, "\";");
-                }
+                fputc('\n', output);
             }
-            break; /* and break the whole processing step */
-
+            else {
+                fputs("print \"", output);
+                ePerl_Efwrite(cps2, cpe2-cps2, 1, output);
+                fputs("\\n\";\n", output);
+            }
+            cps2 = cpe2+1;
         }
-        else {
+        /* then do the remainder which is not
+           finished by a newline */
+        if (cpe > cps2) {
+            fputs("print \"", output);
+            ePerl_Efwrite(cps2, cpe-cps2, 1, output);
+            fputs("\";", output);
+        }
 
-            /* Ok, there is at least one more ePerl block */
+        /* Ok, there is at least one more ePerl block */
+        if (cpe == cpEND)
+            break;
 
-            /* first, encapsulate the content from current pos
-               up to the begin of the ePerl block as print statements */
-            if (cps < cpe) {
-                cps2 = cps;
-                while ((cpe2 = strnchr(cps2, '\n', cpe-cps2)) != NULL) {
-                    if (ePerl_line_continuation && cps < cpe2 && *(cpe2-1) == '\\') {
-                        if (cpe2-1-cps2 > 0) {
-                            cpOut = ePerl_fprintf(cpOut, "print \"");
-                            cpOut = ePerl_Efwrite(cps2, cpe2-1-cps2, 1, cpOut);
-                            cpOut = ePerl_fprintf(cpOut, "\";");
-                        }
-                        cpOut = ePerl_fprintf(cpOut, "\n");
-                    }
-                    else {
-                        cpOut = ePerl_fprintf(cpOut, "print \"");
-                        cpOut = ePerl_Efwrite(cps2, cpe2-cps2, 1, cpOut);
-                        cpOut = ePerl_fprintf(cpOut, "\\n\";\n");
-                    }
-                    cps2 = cpe2+1;
-                }
-                if (cpe > cps2) {
-                    cpOut = ePerl_fprintf(cpOut, "print \"");
-                    cpOut = ePerl_Efwrite(cps2, cpe-cps2, 1, cpOut);
-                    cpOut = ePerl_fprintf(cpOut, "\";");
-                }
-            }
+        /* just output a leading space to make
+           the -x display more readable. */
+        if (ftell(output) && (fflush(output), cpOutBuf[nOutBuf - 1] != '\n'))
+            fputc(' ', output);
 
-            /* just output a leading space to make
-               the -x display more readable. */
-            if (cpOut > cpOutBuf && *(cpOut-1) != '\n') 
-                cpOut = ePerl_fprintf(cpOut, " ");
+        /* skip the start delimiter */
+        cps = cpe+strlen(ePerl_begin_delimiter);
 
-            /* skip the start delimiter */
-            cps = cpe+strlen(ePerl_begin_delimiter);
+        /* recognize the 'print' shortcut with '=',
+         * e.g. <:=$var:>
+         */
+        if (*cps == '=') {
+            fputs("print ", output);
+            cps++;
+        }
 
-            /* recognize the 'print' shortcut with '=',
-             * e.g. <:=$var:>
-             */
-            if (*cps == '=') {
-                cpOut = ePerl_fprintf(cpOut, "print ");
-                cps++;
-            }
+        /* skip all following whitespaces.
+           Be careful: we could skip newlines too, but then the
+           error output will give wrong line numbers!!! */
+        while (cps < cpEND) {
+            if (*cps != ' ' && *cps != '\t')
+                break;
+            cps++;
+        }
+        cpe = cps;
 
-            /* skip all following whitespaces.
-               Be careful: we could skip newlines too, but then the
-               error output will give wrong line numbers!!! */
-            while (cps < cpEND) {
-                if (*cps != ' ' && *cps != '\t')
-                    break;
-                cps++;
-            }
-            cpe = cps;
+        /* move forward to end of ePerl block. */
+        cpe = (ePerl_case_sensitive_delimiters ? memmem : memcasemem)(cpe, cpEND-cpe, ePerl_end_delimiter, ePerl_end_delimiter_len);
+        if (cpe == NULL) {
+            ePerl_SetError("Missing end delimiter");
+            goto CUS;
+        }
 
-            /* move forward to end of ePerl block. */
-            if (ePerl_case_sensitive_delimiters)
-                cpe = strnstr(cpe, ePerl_end_delimiter, cpEND-cpe);
+        /* step again backward over whitespaces */
+        for (cpe2 = cpe;
+             cpe2 > cps && (*(cpe2-1) == ' ' || *(cpe2-1) == '\t' || *(cpe2-1) == '\n');
+             cpe2--)
+            ;
+
+        /* pass through the ePerl block without changes! */
+        if (cpe2 > cps) {
+            if (ePerl_convert_entities)
+                ePerl_Cfwrite(cps, cpe2-cps, 1, output);
             else
-                cpe = strncasestr(cpe, ePerl_end_delimiter, cpEND-cpe);
-            if (cpe == NULL) {
-                ePerl_SetError("Missing end delimiter");
-                CU(NULL);
-            }
+                fwrite(cps, cpe2-cps, 1, output);
 
-            /* step again backward over whitespaces */
-            for (cpe2 = cpe; 
-                 cpe2 > cps && (*(cpe2-1) == ' ' || *(cpe2-1) == '\t' || *(cpe2-1) == '\n');
-                 cpe2--)
+            /* be smart and automatically add a semicolon
+               if not provided at the end of the ePerl block.
+               But know the continuation indicator "_". */
+            if ((*(cpe2-1) != ';') &&
+                (*(cpe2-1) != '_')   )
+                fputc(';', output);
+            if (*(cpe2-1) == '_')
+                fseek(output, -1, SEEK_CUR);
+        }
+
+        /* end preserve newlines for correct line numbers */
+        for ( ; cpe2 <= cpe; cpe2++)
+            if (*cpe2 == '\n')
+                fputc('\n', output);
+
+        /* output a trailing space to make
+           the -x display more readable when
+           no newlines have finished the block. */
+        if (ftell(output) && (fflush(output), cpOutBuf[nOutBuf - 1] != '\n'))
+            fputc(' ', output);
+
+        /* and adjust the current position to the first character
+           after the end delimiter */
+        cps = cpe+strlen(ePerl_end_delimiter);
+
+        /* finally just one more feature: when an end delimiter
+           is directly followed by "//" this discards all
+           data up to and including the following newline */
+        if (cps < cpEND-2 && *cps == '/' && *(cps+1) == '/') {
+            /* skip characters */
+            cps += 2;
+            for ( ; cps < cpEND && *cps != '\n'; cps++)
                 ;
-            
-            /* pass through the ePerl block without changes! */
-            if (cpe2 > cps) { 
-                if (ePerl_convert_entities == TRUE)
-                    cpOut = ePerl_Cfwrite(cps, cpe2-cps, 1, cpOut);
-                else
-                    cpOut = ePerl_fwrite(cps, cpe2-cps, 1, cpOut);
-
-                /* be smart and automatically add a semicolon
-                   if not provided at the end of the ePerl block.
-                   But know the continuation indicator "_". */
-                if ((*(cpe2-1) != ';') &&
-                    (*(cpe2-1) != '_')   )
-                    cpOut = ePerl_fprintf(cpOut, ";");
-                if (*(cpe2-1) == '_') 
-                    cpOut = cpOut - 1;
-            }
-
-            /* end preserve newlines for correct line numbers */
-            for ( ; cpe2 <= cpe; cpe2++)
-                if (*cpe2 == '\n')
-                    cpOut = ePerl_fprintf(cpOut, "\n");
-
-            /* output a trailing space to make
-               the -x display more readable when
-               no newlines have finished the block. */
-            if (cpOut > cpOutBuf && *(cpOut-1) != '\n') 
-                cpOut = ePerl_fprintf(cpOut, " ");
-
-            /* and adjust the current position to the first character
-               after the end delimiter */
-            cps = cpe+strlen(ePerl_end_delimiter);
-
-            /* finally just one more feature: when an end delimiter
-               is directly followed by ``//'' this discards all
-               data up to and including the following newline */
-            if (cps < cpEND-2 && *cps == '/' && *(cps+1) == '/') {
-                /* skip characters */
-                cps += 2;
-                for ( ; cps < cpEND && *cps != '\n'; cps++)
-                    ;
-                if (cps < cpEND)
-                    cps++;
-                /* but preserve the newline in the script */
-                cpOut = ePerl_fprintf(cpOut, "\n");
-            }
+            if (cps < cpEND)
+                cps++;
+            /* but preserve the newline in the script */
+            fputc('\n', output);
         }
     }
-    RETURN_WVAL(cpOutBuf);
+    fclose(output);
+    cpOutBuf[nOutBuf] = '\0';
+    return cpOutBuf;
 
-    CUS:
-    if (cpOutBuf) 
-        free(cpOutBuf);
-    RETURN_EXRC;
+CUS:
+    fclose(output);
+    free(cpOutBuf);
+    return NULL;
 }
-
-/*EOF*/

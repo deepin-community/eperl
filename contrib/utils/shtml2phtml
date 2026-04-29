@@ -1,10 +1,7 @@
-:
-eval 'exec perl -S $0 ${1+"$@"}'
-    if $running_under_some_shell;
-##
+#!/usr/bin/perl
+# SPDX-License-Identifier: Artistic-1.0-Perl OR GPL-2.0-only
+##  Copyright (c) 1997 Ralf S. Engelschall, All Rights Reserved.
 ##  shtml2phtml -- Convert (X)SSI script (.shtml) to ePerl script (.phtml)
-##  Copyright (c) 1997 Ralf S. Engelschall, All Rights Reserved. 
-##
 
 $time = time();
 $deftimefmt = "%A, %d-%b-%y %T %Z";
@@ -56,18 +53,18 @@ sub interpolate_variable ($) {
     }
     #   special ones
     elsif ($name eq 'LAST_MODIFIED') {
-        &add_to_preamble("use POSIX;\n");   
-        &add_to_preamble('$timefmt = "'.$deftimefmt.'";'."\n");     
+        add_to_preamble("use POSIX;\n");
+        add_to_preamble('$timefmt = "'.$deftimefmt.'";'."\n");
         return 'strftime($timefmt, localtime((stat($ENV{"SCRIPT_SRC_FILE"}))[9]))',
     }
     elsif ($name eq 'DATE_LOCAL') {
-        &add_to_preamble("use POSIX;\n");   
-        &add_to_preamble('$timefmt = "'.$deftimefmt.'";'."\n");     
+        add_to_preamble("use POSIX;\n");
+        add_to_preamble('$timefmt = "'.$deftimefmt.'";'."\n");
         return 'strftime($timefmt, localtime(time()))',
     }
     elsif ($name eq 'DATE_GMT') {
-        &add_to_preamble("use POSIX;\n");   
-        &add_to_preamble('$timefmt = "'.$deftimefmt.'";'."\n");     
+        add_to_preamble("use POSIX;\n");
+        add_to_preamble('$timefmt = "'.$deftimefmt.'";'."\n");
         return 'strftime($timefmt, gmttime(time()))',
     }
     elsif ($name eq 'DOCUMENT_NAME') {
@@ -81,10 +78,8 @@ sub interpolate_variable ($) {
     }
 }
 
-$in = "";
-while (<STDIN>) {
-    $in .= $_;
-}
+local $/;
+$in = <>;
 
 $out = "";
 while ($in) {
@@ -117,7 +112,7 @@ while ($in) {
         $out .= "$BD \$$1='$2'; $ED";
     }
     elsif ($cmd =~ m|exec\s+cgi="?(.+?)"?\s*$|) {
-        &add_to_preamble("use LWP::Simple;\n");     
+        add_to_preamble("use LWP::Simple;\n");
         $out .= "$BD print get('$1'); $ED";
     }
     elsif ($cmd =~ m|exec\s+cmd="?(.+?)"?\s*$|) {
@@ -130,13 +125,13 @@ while ($in) {
         $out .= "$BD print (stat(\"$1\"))[7]; $ED";
     }
     elsif ($cmd =~ m|flastmod\s+file="?(.+?)"?\s*$|) {
-        &add_to_preamble("use POSIX;\n");   
-        &add_to_preamble('$timefmt = "'.$deftimefmt.'";'."\n");     
+        add_to_preamble("use POSIX;\n");
+        add_to_preamble('$timefmt = "'.$deftimefmt.'";'."\n");
         $out .= "$BD print strftime(\$timefmt, (stat(\"$1\"))[9]); $ED";
     }
     elsif ($cmd =~ m|flastmod\s+virtual="?(.+?)"?\s*$|) {
-        &add_to_preamble("use POSIX;\n");   
-        &add_to_preamble('$timefmt = "'.$deftimefmt.'";'."\n");     
+        add_to_preamble("use POSIX;\n");
+        add_to_preamble('$timefmt = "'.$deftimefmt.'";'."\n");
         $out .= "$BD print strftime(\$timefmt, (stat(\"$1\"))[9]); $ED";
     }
     elsif ($cmd =~ m|if\s+expr="?(.+?)"?\s*$|) {
@@ -169,5 +164,3 @@ while ($in) {
 
 print "$BD\n$preamble$ED\n";
 print $out;
-
-##EOF##

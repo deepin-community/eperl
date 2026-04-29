@@ -1,133 +1,47 @@
-/*
-**        ____           _ 
-**    ___|  _ \ ___ _ __| |
-**   / _ \ |_) / _ \ '__| |
-**  |  __/  __/  __/ |  | |
-**   \___|_|   \___|_|  |_|
-** 
-**  ePerl -- Embedded Perl 5 Language
-**
-**  ePerl interprets an ASCII file bristled with Perl 5 program statements
-**  by evaluating the Perl 5 code while passing through the plain ASCII
-**  data. It can operate both as a standard Unix filter for general file
-**  generation tasks and as a powerful Webserver scripting language for
-**  dynamic HTML page programming. 
-**
-**  ======================================================================
-**
+/* SPDX-License-Identifier: Artistic-1.0-Perl OR GPL-2.0-only
 **  Copyright (c) 1996,1997 Ralf S. Engelschall, All rights reserved.
-**
-**  This program is free software; it may be redistributed and/or modified
-**  only under the terms of either the Artistic License or the GNU General
-**  Public License, which may be found in the ePerl source distribution.
-**  Look at the files ARTISTIC and COPYING or run ``eperl -l'' to receive
-**  a built-in copy of both license files.
-**
-**  This program is distributed in the hope that it will be useful, but
-**  WITHOUT ANY WARRANTY; without even the implied warranty of
-**  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See either the
-**  Artistic License or the GNU General Public License for more details.
-**
-**  ======================================================================
-**
-**  ePerl.xs -- Perl interface to the ePerl parser (XS part)
 */
 
-
-/*  standard XS stuff  */
-#ifdef __cplusplus
-extern "C" {
-#endif
 #include "EXTERN.h"
 #include "perl.h"
 #include "XSUB.h"
-#ifdef __cplusplus
-}
-#endif
 
-/*  private stuff  */
-#include "eperl_proto.h"
+#include "eperl.h"
 
 
-static int
-not_here(s)
-    char *s;
-{
-    croak("%s not implemented on this architecture", s);
-    return -1;
-}
+MODULE = Parse::ePerl  PACKAGE = Parse::ePerl
 
 
-static double
-constant(name, arg)
-char *name;
-int arg;
-{
-    errno = 0;
-    switch (*name) {
-    }
-    errno = EINVAL;
-    return 0;
-
-not_there:
-    errno = ENOENT;
-    return 0;
-}
-
-
-MODULE = Parse::ePerl  PACKAGE = Parse::ePerl      
-
-double
-constant(name,arg)
-    char *      name
-    int     arg
-
-
-## 
+##
 ##  PP -- Run the preprocessor
 ##  $buffer = Parse::ePerl::PP($buffer, \@INC);
 ##
 void
-PP(cpIn, avpsvpINC)
+PP(cpIn, avINC, cpBegin = "<:", cpEnd = ":>")
     char *cpIn;
-    SV *avpsvpINC;
-PROTOTYPE: $$
+    AV *avINC;
+    char *cpBegin;
+    char *cpEnd;
+PROTOTYPE: $@;$$
 PPCODE:
 {
-    SV *sv;
-    AV *avINC;
-    char *cpOut;
-    char **cppINC;
-    char *cp;
-    int n;
-    int i;
-    STRLEN l;
-
-    if (!SvROK(avpsvpINC))
-        croak("arg2 is not of reference type");
-    sv = SvRV(avpsvpINC);
-    if (SvTYPE(sv) != SVt_PVAV)
-        croak("arg2 is not a reference to an array");
-    avINC = (AV *)sv;
-
     /* convert Perl array to C array of pointers to chars */
-    n = av_len(avINC);
-    cppINC = (char **)malloc(sizeof(char *) * (n+2));
-    for (i = 0; i <= n; i++) {
-        sv = av_shift(avINC);
-        /* XXX SvREFCNT_dec(sv); */
-        cp = SvPV(sv, l);
-        cppINC[i] = (char *)malloc(sizeof(char)*(l+1));
-        strncpy(cppINC[i], cp, l);
+    size_t n = av_len(avINC) + 1;  // perl arrays have n-1 length ([1, 2, 3] is length 2, [] is length -1)
+    char **cppINC = n ? malloc(sizeof(char *) * n) : NULL;
+    for (size_t i = 0; i < n; ++i) {
+        SV *sv = av_shift(avINC);
+        STRLEN l;
+        char *cp = SvPV(sv, l);
+        cppINC[i] = malloc(l + 1);
+        memcpy(cppINC[i], cp, l);
         cppINC[i][l] = '\0';
     }
-    cppINC[i] = NULL;
 
     /* call the preprocessor */
-    cpOut = ePerl_PP(cpIn, cppINC);
+    char *cpOut = ePerl_PP(cpIn, (const char **)cppINC, n, cpBegin, cpEnd, true);
 
     /* free cppINC */
-    for (i = 0; cppINC[i] != NULL; i++)
+    for (size_t i = 0; i != n; ++i)
         free(cppINC[i]);
     free(cppINC);
 
@@ -139,33 +53,24 @@ PPCODE:
 }
 
 
-## 
-##  Bristled2Plain -- Convert a bristled script to a plain script
-##  $buffer = Parse::ePerl::Bristled2Plain($buffer, [$beginDel, $endDel]);
+##
+##  Bristled2Plain -- Convert a sprinkled script to a plain script
+##  $buffer = Parse::ePerl::Bristled2Plain($buffer, [$beginDel, $endDel, $caseSens, $convertEnts]);
 ##
 void
-Bristled2Plain(cpIn, cpBegin = "<:", cpEnd = ":>", fCase = TRUE, fConvertEntities = FALSE)
+Bristled2Plain(cpIn, cpBegin = "<:", cpEnd = ":>", fCase = true, fConvertEntities = false)
     char *cpIn;
     char *cpBegin;
     char *cpEnd;
-    int  fCase;
-    int  fConvertEntities;
+    bool  fCase;
+    bool  fConvertEntities;
 PROTOTYPE: $;$$$$
 PPCODE:
 {
-    char *cpOut;
-
-    ePerl_begin_delimiter           = cpBegin;
-    ePerl_end_delimiter             = cpEnd;
-    ePerl_case_sensitive_delimiters = fCase;
-    ePerl_convert_entities          = fConvertEntities;
-    cpOut = ePerl_Bristled2Plain(cpIn);
+    char *cpOut = ePerl_Sprinkled2Plain(cpIn, cpBegin, cpEnd, fCase, fConvertEntities);
     if (cpOut != NULL) {
         EXTEND(sp, 1);
         PUSHs(sv_2mortal(newSVpv(cpOut, 0)));
         free(cpOut);
     }
 }
-
-
-##EOF##

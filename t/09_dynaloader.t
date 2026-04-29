@@ -1,4 +1,4 @@
-
+# SPDX-License-Identifier: Artistic-1.0-Perl OR GPL-2.0-only
 require "TEST.pl";
 &TEST::init;
 
@@ -8,8 +8,8 @@ print "1..1\n";
 
 $testfile1 = &TEST::tmpfile(<<'EOT');
 foo
-<: 
-use Socket; 
+<:
+use Socket;
 $proto = getprotobyname('tcp');
 $proto = 0;
 :>
@@ -20,4 +20,3 @@ $rc = &TEST::system("../eperl $testfile1 >/dev/null");
 print ($rc == 0 ? "ok\n" : "not ok\n");
 
 &TEST::cleanup;
-

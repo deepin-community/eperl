@@ -1,360 +1,254 @@
-/*
-**        ____           _ 
-**    ___|  _ \ ___ _ __| |
-**   / _ \ |_) / _ \ '__| |
-**  |  __/  __/  __/ |  | |
-**   \___|_|   \___|_|  |_|
-** 
-**  ePerl -- Embedded Perl 5 Language
-**
-**  ePerl interprets an ASCII file bristled with Perl 5 program statements
-**  by evaluating the Perl 5 code while passing through the plain ASCII
-**  data. It can operate both as a standard Unix filter for general file
-**  generation tasks and as a powerful Webserver scripting language for
-**  dynamic HTML page programming. 
-**
-**  ======================================================================
-**
+/* SPDX-License-Identifier: Artistic-1.0-Perl OR GPL-2.0-only
 **  Copyright (c) 1996,1997,1998 Ralf S. Engelschall <rse@engelschall.com>
-**
-**  This program is free software; it may be redistributed and/or modified
-**  only under the terms of either the Artistic License or the GNU General
-**  Public License, which may be found in the ePerl source distribution.
-**  Look at the files ARTISTIC and COPYING or run ``eperl -l'' to receive
-**  a built-in copy of both license files.
-**
-**  This program is distributed in the hope that it will be useful, but
-**  WITHOUT ANY WARRANTY; without even the implied warranty of
-**  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See either the
-**  Artistic License or the GNU General Public License for more details.
-**
-**  ======================================================================
-**
-**  eperl_main.c -- ePerl main procedure 
 */
 
-#include "eperl_config.h"
-#include "eperl_global.h"
-#include "eperl_security.h"
-#include "eperl_getopt.h"
+#include "eperl.h"
 #include "eperl_perl5.h"
-#include "eperl_proto.h"
+#include "eperl_security.h"
+#include <getopt.h>
+#include <libgen.h>
+#ifdef HAVE_PWD_H
+#include <pwd.h>
+#endif
+#ifdef HAVE_GRP_H
+#include <grp.h>
+#endif
 
-int mode = MODE_UNKNOWN;
-
-char *allowed_file_ext[]   = LIST_OF_ALLOWED_FILE_EXT;
-char *allowed_caller_uid[] = LIST_OF_ALLOWED_CALLER_UID;
 
 /*
  *  Display an error message and a logfile content as a HTML page
  */
-void PrintError(int mode, char *scripturl, char *scriptfile, char *logfile, char *str, ...)
+void PrintError(enum runtime_mode mode, const char *scripturl, const char *scriptfile, char **errstr, size_t *errstrN, const char *str, ...)
 {
+    char *ca;
     va_list ap;
-    char ca[1024];
-    char *cpBuf;
-    char *cp;
-
     va_start(ap, str);
-    vsprintf(ca, str, ap);
+    if (vasprintf(&ca, str, ap) == -1)
+        ca = NULL;
+    va_end(ap);
 
     IO_restore_stdout();
     IO_restore_stderr();
+    if (errstr)
+        ePerl_SubstErrorLog(errstr, errstrN, scriptfile, scripturl);
 
     if (mode == MODE_CGI || mode == MODE_NPHCGI) {
+        const char *script_name = getenv("SCRIPT_NAME") ?: "UNKNOWN_IMG_DIR";
         if (mode == MODE_NPHCGI)
             HTTP_PrintResponseHeaders("");
-        printf("Content-Type: text/html\n\n");
-        printf("<html>\n");
-        printf("<head>\n");
-        printf("<title>ePerl: ERROR: %s</title>\n", ca);
-        printf("</head>\n");
-        printf("<body bgcolor=\"#d0d0d0\">\n");
-        printf("<blockquote>\n");
-        cp = getenv("SCRIPT_NAME");
-        if (cp == NULL)
-            cp = "UNKNOWN_IMG_DIR";
-        printf("<a href=\"http://www.engelschall.com/sw/eperl/\"><img src=\"%s/powered.gif\" alt=\"Powered By ePerl\" align=right border=0></a>\n", cp);
-        printf("<table cellspacing=0 cellpadding=0 border=0>\n");
-        printf("<tr>\n");
-        printf("<td><img src=\"%s/logo.gif\" alt=\"Embedded Perl 5 Language\"></td>\n", cp);
-        printf("</tr>\n");
-        printf("<tr>\n");
-        printf("<td align=right><b>Version %s</b></td>\n", ePerl_Version);
-        printf("</tr>\n");
-        printf("</table>\n");
-        printf("<p>\n");
-        printf("<table bgcolor=\"#d0d0f0\" cellspacing=0 cellpadding=10 border=0>\n");
-        printf("<tr><td bgcolor=\"#b0b0d0\">\n");
-        printf("<font face=\"Arial, Helvetica\"><b>ERROR:</b></font>\n");
-        printf("</td></tr>\n");
-        printf("<tr><td>\n");
-        printf("<h1><font color=\"#3333cc\">%s</font></h1>\n", ca);
-        printf("</td></tr>\n");
-        printf("</table>\n");
-        if (logfile != NULL) {
-            if ((cpBuf = ePerl_ReadErrorFile(logfile, scriptfile, scripturl)) != NULL) {
-                printf("<p>");
-                printf("<table bgcolor=\"#e0e0e0\" cellspacing=0 cellpadding=10 border=0>\n");
-                printf("<tr><td bgcolor=\"#c0c0c0\">\n");
-                printf("<font face=\"Arial, Helvetica\"><b>Contents of STDERR channel:</b></font>\n");
-                printf("</td></tr>\n");
-                printf("<tr><td>\n");
-                printf("<pre>\n");
-                printf("%s", cpBuf);
-                printf("</pre>");
-                printf("</td></tr>\n");
-                printf("</table>\n");
-            }
+        printf("Content-Type: text/html\r\n"
+               "\r\n"
+               "<html>\n"
+               "<title>ePerl: ERROR: %1$s</title>\n"
+               "<body bgcolor=\"#d0d0d0\">\n"
+               "<a href=\"http://www.engelschall.com/sw/eperl/\"><img src=\"%2$s/powered.gif\" alt=\"Powered By ePerl\" align=right></a>\n"
+               "<table cellspacing=0 cellpadding=0>\n"
+               "<tr>\n"
+               "<td><img src=\"%2$s/logo.gif\" alt=\"Embedded Perl 5 Language\"></td>\n"
+               "</tr>\n"
+               "<tr>\n"
+               "<td align=right><b>Version %3$s</b></td>\n"
+               "</tr>\n"
+               "</table>\n"
+               "<p>\n"
+               "<table bgcolor=\"#d0d0f0\" cellspacing=0 cellpadding=10>\n"
+               "<tr><th align=left bgcolor=\"#b0b0d0\">"
+               "ERROR:"
+               "</th></tr>\n"
+               "<tr><td>\n"
+               "<h1><font color=\"#3333cc\">%1$s</font></h1>\n"
+               "</td></tr>\n"
+               "</table>\n",
+               ca, script_name, EPERL_VERSION_SHORT);
+        if (errstr && *errstrN) {
+            puts("<p>"
+                 "<table bgcolor=\"#e0e0e0\" cellspacing=0 cellpadding=10>\n"
+                 "<tr><th align=left bgcolor=\"#c0c0c0\">"
+                 "Contents of STDERR channel:"
+                 "</th></tr>\n"
+                 "<tr><td>\n"
+                 "<pre>");
+            fwrite(*errstr, 1, *errstrN, stdout);
+            puts("</pre>"
+                 "</td></tr>\n"
+                 "</table>");
         }
-        printf("</blockquote>\n");
-        printf("</body>\n");
-        printf("</html>\n");
+        puts("</body>\n"
+             "</html>");
+        fflush(stdout);
     }
     else {
         fprintf(stderr, "ePerl:Error: %s\n", ca);
-        if (logfile != NULL) {
-            if ((cpBuf = ePerl_ReadErrorFile(logfile, scriptfile, scripturl)) != NULL) {
+        if (errstr && *errstrN) {
+            fprintf(stderr, "\n"
+                            "---- Contents of STDERR channel: ---------\n");
+            fwrite(*errstr, 1, *errstrN, stderr);
+            if ((*errstr)[strlen(*errstr) - 1] != '\n')
                 fprintf(stderr, "\n");
-                fprintf(stderr, "---- Contents of STDERR channel: ---------\n");
-                fprintf(stderr, "%s", cpBuf);
-                if (cpBuf[strlen(cpBuf)-1] != '\n')
-                    fprintf(stderr, "\n");
-                fprintf(stderr, "------------------------------------------\n");
-            }
+            fprintf(stderr, "------------------------------------------\n");
         }
+        fflush(stderr);
     }
-    fflush(stderr);
-    fflush(stdout);
-    
-    va_end(ap);
-    return;
+    free(ca);
 }
 
-void give_version(void)
+static void give_version(void)
 {
-    fprintf(stdout, "%s\n", ePerl_Hello);
-    fprintf(stdout, "\n");
-    fprintf(stdout, "Copyright (c) 1996,1997,1998 Ralf S. Engelschall <rse@engelschall.com>\n");
-    fprintf(stdout, "\n");
-    fprintf(stdout, "This program is distributed in the hope that it will be useful,\n");
-    fprintf(stdout, "but WITHOUT ANY WARRANTY; without even the implied warranty of\n");
-    fprintf(stdout, "MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See either\n");
-    fprintf(stdout, "the Artistic License or the GNU General Public License for more details.\n");
-    fprintf(stdout, "\n");
+    fprintf(stdout, "This is ePerl, Version %s (%s)\n"
+                    "\n"
+                    "Copyright (c) 1996-2000 Ralf S. Engelschall <rse@engelschall.com>\n"
+                    "\n"
+                    "This program is distributed in the hope that it will be useful,\n"
+                    "but WITHOUT ANY WARRANTY; without even the implied warranty of\n"
+                    "MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See either\n"
+                    "the Artistic License or the GNU General Public License for more details.\n",
+                    EPERL_VERSION_SHORT, EPERL_VERSION_DATE);
 }
 
-void give_version_extended(void)
+static void give_version_extended(void)
 {
     give_version();
-    fprintf(stdout, "Characteristics of this binary:\n");
-    fprintf(stdout, "  Perl Version    : %s (%s)\n", AC_perl_vers, AC_perl_prog);
-    fprintf(stdout, "  Perl I/O Layer  : %s\n", PERL_IO_LAYER_ID);
-    fprintf(stdout, "  Perl Library    : %s/CORE/libperl.a\n", AC_perl_archlib);
-    fprintf(stdout, "  Perl DynaLoader : %s\n", AC_perl_dla);
-    fprintf(stdout, "  System Libs     : %s\n", AC_perl_libs);
-    fprintf(stdout, "  Built User      : %s\n", AC_build_user);
-    fprintf(stdout, "  Built Time      : %s\n", AC_build_time_iso);
-    fprintf(stdout, "\n");
+    fprintf(stdout, "\n"
+                    "Characteristics of this binary:\n"
+                    "  Perl Version    : %s (%s)\n"
+                    "  Perl Library    : %s/CORE/libperl.a\n"
+                    "  Perl DynaLoader : %s\n"
+                    "  System Libs     : %s\n",
+                    AC_perl_vers, AC_perl_prog, AC_perl_archlib, AC_perl_dla, AC_perl_libs);
 }
 
-void give_readme(void)
-{
-    fprintf(stdout, ePerl_README);
-}
-
-void give_license(void)
-{
-    fprintf(stdout, ePerl_LICENSE);
-}
-
-void give_img_logo(void)
+static void give_img(enum runtime_mode mode, const uint8_t *data, size_t len, const char *type)
 {
     if (mode == MODE_NPHCGI)
         HTTP_PrintResponseHeaders("");
-    printf("Content-Type: image/gif\n\n");
-    fwrite(ePerl_LOGO_data, ePerl_LOGO_size, 1, stdout);
+    printf("Content-Type: image/%s\r\n"
+           "\r\n",
+           type);
+    fwrite(data, 1, len, stdout);
 }
 
-void give_img_powered(void)
+static void give_usage(const char *self)
 {
-    if (mode == MODE_NPHCGI)
-        HTTP_PrintResponseHeaders("");
-    printf("Content-Type: image/gif\n\n");
-    fwrite(ePerl_POWERED_data, ePerl_POWERED_size, 1, stdout);
+    fprintf(stderr, "Usage: %s [options] [scriptfile]\n"
+                    "\n"
+                    "Input Options:\n"
+                    "  -d, --define=NAME=VALUE   define global Perl variable ($main::name)\n"
+                    "  -D, --setenv=NAME=VALUE   define environment variable ($ENV{'name'})\n"
+                    "  -I, --includedir=PATH     add @INC/#include directory\n"
+                    "  -B, --block-begin=STR     set begin block delimiter\n"
+                    "  -E, --block-end=STR       set end block delimiter\n"
+                    "  -n, --nocase              force block delimiters to be case insensitive\n"
+                    "  -k, --keepcwd             force keeping of current working directory\n"
+                    "  -P, --preprocess          enable ePerl Preprocessor\n"
+                    "  -C, --convert-entity      enable HTML entity conversion for ePerl blocks\n"
+                    "  -L, --line-continue       enable line continuation via backslashes\n"
+                    "\n"
+                    "Output Options:\n"
+                    "  -T, --tainting            enable Perl Tainting\n"
+                    "  -w, --warnings            enable Perl Warnings\n"
+                    "  -x, --debug               enable ePerl debugging output on console\n"
+                    "  -m, --mode=STR            force runtime mode to FILTER, CGI or NPH-CGI\n"
+                    "  -o, --outputfile=PATH     force the output to be send to this file (default=stdout)\n"
+                    "  -c, --check               run syntax check only and exit (no execution)\n"
+                    "\n"
+                    "Giving Feedback:\n"
+                    "  -r, --readme              display ePerl README file\n"
+                    "  -l, --license             display ePerl license files (COPYING and ARTISTIC)\n"
+                    "  -v, --version             display ePerl VERSION id\n"
+                    "  -V, --ingredients         display ePerl VERSION id & compilation parameters\n"
+                    "  -h, --help                display ePerl usage list (this one)\n",
+                    self);
 }
 
-void give_usage(char *name)
+static const char **RememberedINC;
+static size_t RememberedINCLen;
+static void RememberINC(const char *str)
 {
-    fprintf(stderr, "Usage: %s [options] [scriptfile]\n", name);
-    fprintf(stderr, "\n");
-    fprintf(stderr, "Input Options:\n");
-    fprintf(stderr, "  -d, --define=NAME=VALUE   define global Perl variable ($main::name)\n");
-    fprintf(stderr, "  -D, --setenv=NAME=VALUE   define environment variable ($ENV{'name'})\n");
-    fprintf(stderr, "  -I, --includedir=PATH     add @INC/#include directory\n");
-    fprintf(stderr, "  -B, --block-begin=STR     set begin block delimiter\n");
-    fprintf(stderr, "  -E, --block-end=STR       set end block delimiter\n");
-    fprintf(stderr, "  -n, --nocase              force block delimiters to be case insensitive\n");
-    fprintf(stderr, "  -k, --keepcwd             force keeping of current working directory\n");
-    fprintf(stderr, "  -P, --preprocess          enable ePerl Preprocessor\n");
-    fprintf(stderr, "  -C, --convert-entity      enable HTML entity conversion for ePerl blocks\n");
-    fprintf(stderr, "  -L, --line-continue       enable line continuation via backslashes\n");
-    fprintf(stderr, "\n");
-    fprintf(stderr, "Output Options:\n");
-    fprintf(stderr, "  -T, --tainting            enable Perl Tainting\n");
-    fprintf(stderr, "  -w, --warnings            enable Perl Warnings\n");
-    fprintf(stderr, "  -x, --debug               enable ePerl debugging output on console\n");
-    fprintf(stderr, "  -m, --mode=STR            force runtime mode to FILTER, CGI or NPH-CGI\n");
-    fprintf(stderr, "  -o, --outputfile=PATH     force the output to be send to this file (default=stdout)\n");
-    fprintf(stderr, "  -c, --check               run syntax check only and exit (no execution)\n");
-    fprintf(stderr, "\n");
-    fprintf(stderr, "Giving Feedback:\n");
-    fprintf(stderr, "  -r, --readme              display ePerl README file\n");
-    fprintf(stderr, "  -l, --license             display ePerl license files (COPYING and ARTISTIC)\n");
-    fprintf(stderr, "  -v, --version             display ePerl VERSION id\n");
-    fprintf(stderr, "  -V, --ingredients         display ePerl VERSION id & compilation parameters\n");
-    fprintf(stderr, "  -h, --help                display ePerl usage list (this one)\n");
-    fprintf(stderr, "\n");
+    RememberedINC = reallocarray(RememberedINC, RememberedINCLen + 1, sizeof(*RememberedINC));
+    RememberedINC[RememberedINCLen++] = str;
 }
 
-char *RememberedINC[1024] = { NULL };
-
-void RememberINC(char *str) 
+static void mysighandler(int rc);
+static void myinit(void)
 {
-    int i;
+    struct sigaction sa = {.sa_handler = mysighandler};
+    sigfillset(&sa.sa_mask);
+    sigaction(SIGINT,  &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
 
-    for (i = 0; RememberedINC[i] != NULL; i++)
-        ;
-    RememberedINC[i++] = strdup(str);
-    RememberedINC[i++] = NULL;
-    return;
+    atexit(remove_mytmpfiles);
 }
 
-void mysighandler(int rc)
+static void mysighandler(int rc)
 {
-    /* ignore more signals */
-    signal(SIGINT,  SIG_IGN);
-    signal(SIGTERM, SIG_IGN);
+    (void) rc;
 
-    /* restore filehandles */
-    IO_restore_stdout();
     IO_restore_stderr();
-
-    /* give interrupt information */
-    fprintf(stderr, "ePerl: **INTERRUPT**\n");
-
-    /* exit immediately */
-    myexit(EX_FAIL);
+    fputs("ePerl: **INTERRUPT**\n", stderr);
+    exit(EX_FAIL);
 }
 
-void myinit(void)
-{
-    /* caught signals */
-    signal(SIGINT,  mysighandler);
-    signal(SIGTERM, mysighandler);
-}
-
-void myexit(int rc)
-{
-    /* cleanup */
-#ifndef DEBUG_ENABLED
-    remove_mytmpfiles();
-#endif
-
-    /* restore signals */
-    signal(SIGINT,  SIG_DFL);
-    signal(SIGTERM, SIG_DFL);
-
-#ifdef DEBUG_ENABLED
-#ifdef HAVE_DMALLOC
-    dmalloc_shutdown();
-#endif
-#endif
-
-    /* die gracefully */
-    exit(rc);
-}
-
-struct option options[] = {
-    { "define",         1, NULL, 'd' },
-    { "setenv",         1, NULL, 'D' },
-    { "includedir",     1, NULL, 'I' },
-    { "block-begin",    1, NULL, 'B' },
-    { "block-end",      1, NULL, 'E' },
-    { "nocase",         0, NULL, 'n' },
-    { "keepcwd",        0, NULL, 'k' },
-    { "preprocess",     0, NULL, 'P' },
-    { "convert-entity", 0, NULL, 'C' },
-    { "line-continue",  0, NULL, 'L' },
-    { "tainting",       0, NULL, 'T' },
-    { "warnings",       0, NULL, 'w' },
-    { "debug",          0, NULL, 'x' },
-    { "mode",           1, NULL, 'm' },
-    { "outputfile",     1, NULL, 'o' },
-    { "check",          0, NULL, 'c' },
-    { "readme",         0, NULL, 'r' },
-    { "license",        0, NULL, 'l' },
-    { "version",        0, NULL, 'v' },
-    { "ingredients",    0, NULL, 'V' },
-    { "help",           0, NULL, 'h' }
+static const struct option options[] = {
+    { "define",         required_argument, NULL, 'd' },
+    { "setenv",         required_argument, NULL, 'D' },
+    { "includedir",     required_argument, NULL, 'I' },
+    { "block-begin",    required_argument, NULL, 'B' },
+    { "block-end",      required_argument, NULL, 'E' },
+    { "nocase",         no_argument,       NULL, 'n' },
+    { "keepcwd",        no_argument,       NULL, 'k' },
+    { "preprocess",     no_argument,       NULL, 'P' },
+    { "convert-entity", no_argument,       NULL, 'C' },
+    { "line-continue",  no_argument,       NULL, 'L' },
+    { "tainting",       no_argument,       NULL, 'T' },
+    { "warnings",       no_argument,       NULL, 'w' },
+    { "debug",          no_argument,       NULL, 'x' },
+    { "mode",           required_argument, NULL, 'm' },
+    { "outputfile",     required_argument, NULL, 'o' },
+    { "check",          no_argument,       NULL, 'c' },
+    { "readme",         no_argument,       NULL, 'r' },
+    { "license",        no_argument,       NULL, 'l' },
+    { "version",        no_argument,       NULL, 'v' },
+    { "ingredients",    no_argument,       NULL, 'V' },
+    { "help",           no_argument,       NULL, 'h' },
+    {0},
 };
 
 /*
  *  main procedure
  */
-int main(int argc, char **argv, char **env)
+int main(int argc, char **argv)
 {
-    DECL_EXRC;
-    FILE *fp = NULL;
-    FILE *er = NULL;
-    FILE *out = NULL;
-    char *cpBuf = NULL;
-    char *cpBuf2 = NULL;
-    char *cpBuf3 = NULL;
-    char perlscript[1024] = "";
-    char perlstderr[1024] = "";
-    char perlstdout[1024] = "";
-    char dir_tmp[1024];
-    char *dir_home;
-    char *dir_script;
-    char ca[1024] = "";
-    int myargc;
-    char *myargv[20];
+    int rc;
+    FILE *fp;
+    char *cpBufScript = NULL;
+    char *cpBufSprinkled2Plain = NULL;
     char *progname;
-    int nBuf;
-    int nOut;
-    char *source = NULL;
-    char sourcedir[2048];
+    size_t nBuf;
+    const char *source = NULL;
     char *cp;
-    static PerlInterpreter *my_perl = NULL; 
     struct stat st;
-    char *cpOut = NULL;
-    int size;
     struct passwd *pw;
     struct passwd *pw2;
     struct group *gr;
-    int uid, gid;
-    int keepcwd = FALSE;
+    int uid = 0, gid = 0;
+    bool keepcwd = false;
     int c;
     char *cpScript = NULL;
-    int allow;
-    int i, n, k;
+    bool allow;
+    int n, k;
     char *outputfile = NULL;
-    char cwd[MAXPATHLEN];
-    int fCheck = FALSE;
-    int fTaint = FALSE;
-    int fWarn = FALSE;
-    int fNoCase = FALSE;
-    int fPP = FALSE;
-    char *cwd2;
-    int fOkSwitch;
-    char *cpHost;
-    char *cpPort;
-    char *cpPath;
-    char *cpCGIgi;
-    char *cpCGIpt;
-    char *cpCGIqs;
-    int fCGIqsEqualChar;
+    int cwd = -1;
+    bool fCheck = false;
+    bool fTaint = false;
+    bool fWarn = false;
+    bool fPP = false;
+    bool fDebug = false;
+    bool fOkSwitch;
+    enum runtime_mode mode = MODE_UNKNOWN;
+    const char *ePerl_begin_delimiter    = NULL;
+    const char *ePerl_end_delimiter      = NULL;
+    bool ePerl_case_sensitive_delimiters = true;
+    bool ePerl_convert_entities          = false;
 
     /*  first step: our process initialisation */
     myinit();
@@ -366,49 +260,46 @@ int main(int argc, char **argv, char **env)
     }
 
     /*  parse the option arguments */
-    opterr = 0;
-    while ((c = getopt_long(argc, argv, ":d:D:I:B:E:nkPCLTwxm:o:crlvVh", options, NULL)) != -1) {
-        if (optarg == NULL) 
-            optarg = "(null)";
+    while ((c = getopt_long(argc, argv, "d:D:I:B:E:nkPCLTwxm:o:crlvVh", options, NULL)) != -1)
         switch (c) {
             case 'd':
                 Perl5_RememberScalar(optarg);
                 break;
             case 'D':
-                env = Perl5_SetEnvVar(env, optarg);
+                putenv(optarg);
                 break;
             case 'I':
                 RememberINC(optarg);
                 break;
             case 'B':
-                ePerl_begin_delimiter = strdup(optarg);
+                ePerl_begin_delimiter = optarg;
                 break;
             case 'E':
-                ePerl_end_delimiter = strdup(optarg);
+                ePerl_end_delimiter = optarg;
                 break;
             case 'n':
-                fNoCase = TRUE;
+                ePerl_case_sensitive_delimiters = false;
                 break;
             case 'k':
-                keepcwd = TRUE;
+                keepcwd = true;
                 break;
             case 'P':
-                fPP = TRUE;
+                fPP = true;
                 break;
             case 'C':
-                ePerl_convert_entities = TRUE;
+                ePerl_convert_entities = true;
                 break;
             case 'L':
-                ePerl_line_continuation = TRUE;
+                ePerl_line_continuation = true;
                 break;
             case 'T':
-                fTaint = TRUE;
+                fTaint = true;
                 break;
             case 'w':
-                fWarn = TRUE;
+                fWarn = true;
                 break;
             case 'x':
-                fDebug = TRUE;
+                fDebug = true;
                 break;
             case 'm':
                 if (strcasecmp(optarg, "f") == 0     ||
@@ -426,65 +317,47 @@ int main(int argc, char **argv, char **env)
                     mode = MODE_NPHCGI;
                 }
                 else {
-                    PrintError(mode, "", NULL, NULL, "Unknown runtime mode `%s'", optarg);
-                    CU(EX_USAGE);
+                    PrintError(mode, "", NULL, NULL, NULL, "Unknown runtime mode %s", optarg);
+                    return EX_USAGE;
                 }
                 break;
             case 'o':
-                outputfile = strdup(optarg);
+                outputfile = optarg;
                 break;
             case 'c':
-                fCheck = TRUE;
+                fCheck = true;
                 break;
             case 'r':
-                give_readme();
-                myexit(EX_OK);
+                (void) fwrite(ePerl_README, 1, ePerl_README_size, stdout);
+                return EX_OK;
             case 'l':
-                give_license();
-                myexit(EX_OK);
+                (void) fwrite(ePerl_LICENSE, 1, ePerl_LICENSE_size, stdout);
+                return EX_OK;
             case 'v':
                 give_version();
-                myexit(EX_OK);
+                return EX_OK;
             case 'V':
                 give_version_extended();
-                myexit(EX_OK);
+                return EX_OK;
             case 'h':
                 give_usage(progname);
-                myexit(EX_OK);
+                return EX_OK;
             case '?':
-                if (isprint(optopt))
-                    fprintf(stderr, "ePerl:Error: Unknown option `-%c'.\n", optopt);
-                else
-                    fprintf(stderr, "ePerl:Error: Unknown option character `\\x%x'.\n", optopt);
-                fprintf(stderr, "Try `%s --help' for more information.\n", progname);
-                myexit(EX_USAGE);
-            case ':':
-                if (isprint(optopt))
-                    fprintf(stderr, "ePerl:Error: Missing argument for option `-%c'.\n", optopt);
-                else
-                    fprintf(stderr, "ePerl:Error: Missing argument for option character `\\x%x'.\n", optopt);
-                fprintf(stderr, "Try `%s --help' for more information.\n", progname);
-                myexit(EX_USAGE);
+                fprintf(stderr, "Try %s --help for more information.\n", progname);
+                return EX_USAGE;
         }
-    }
 
-    /* 
-     *  determine source filename and runtime mode 
+    /*
+     *  determine source filename and runtime mode
      */
-
-    if ((cpCGIgi = getenv("GATEWAY_INTERFACE")) == NULL)
-        cpCGIgi = "";
-    if ((cpCGIpt = getenv("PATH_TRANSLATED")) == NULL)
-        cpCGIpt = "";
-    if ((cpCGIqs = getenv("QUERY_STRING")) == NULL)
-        cpCGIqs = "";
-    fCGIqsEqualChar = FALSE;
-    if (cpCGIqs != NULL && strchr(cpCGIqs, '=') != NULL)
-        fCGIqsEqualChar = TRUE;
+    const char *cpCGIgi = getenv("GATEWAY_INTERFACE") ?: "";
+    const char *cpCGIpt = getenv("PATH_TRANSLATED") ?: "";
+    const char *cpCGIqs = getenv("QUERY_STRING") ?: "";
+    bool fCGIqsEqualChar = strchr(cpCGIqs, '=');
 
     /*
      *  Server-Side-Scripting-Language:
-     * 
+     *
      *  Request:
      *      /url/to/nph-eperl/url/to/script.phtml[?query-string]
      *  Environment:
@@ -496,48 +369,52 @@ int main(int argc, char **argv, char **env)
      *      a) QUERY_STRING=""
      *         optind=argc
      *      b) QUERY_STRING=query-string (containing "=" char)
-     *         optind=argc 
+     *         optind=argc
      *      c) QUERY_STRING=query-string (containing NO "=" char)
      *         optind=argc-1
      *         argv[optind]=query-string
      */
-    if (   cpCGIgi[0] != NUL 
-        && cpCGIpt[0] != NUL
+    const char *sssl_standalone;
+    if (   cpCGIgi[0] != '\0'
+        && cpCGIpt[0] != '\0'
         && (   (   optind == argc
-                && (   cpCGIqs[0] == NUL 
-                    || fCGIqsEqualChar      ) ) 
-            || (   optind == argc-1 
-                && !fCGIqsEqualChar 
-                && stringEQ(argv[optind], cpCGIqs) )      ) ) {
-        
+                && (   cpCGIqs[0] == '\0'
+                    || fCGIqsEqualChar      ) )
+            || (   optind == argc-1
+                && !fCGIqsEqualChar
+                && !strcmp(argv[optind], cpCGIqs) )      ) ) {
+
         if (strncasecmp(cpCGIgi, "CGI/1", 5) != 0) {
             fprintf(stderr, "ePerl:Error: Unknown gateway interface: NOT CGI/1.x\n");
-            CU(EX_IOERR);
+            return EX_IOERR;
         }
 
-        /*  CGI/1.1 or NPH-CGI/1.1 script, 
+        /*  CGI/1.1 or NPH-CGI/1.1 script,
             source in PATH_TRANSLATED. */
         source = cpCGIpt;
+        sssl_standalone = "SSSL";
 
-        /*  determine whether pure CGI or NPH-CGI mode */ 
-        if ((cp = getenv("SCRIPT_FILENAME")) != NULL) { 
-            strcpy(ca, cp);
-            if ((cp = strrchr(ca, '/')) != NULL) 
-                *cp++ = NUL;
-            else 
-                cp = ca;
-            if (strncasecmp(cp, "nph-", 4) == 0) 
-                mode = (mode == MODE_UNKNOWN ? MODE_NPHCGI : mode);
-            else
-                mode = (mode == MODE_UNKNOWN ? MODE_CGI : mode);
-        }
-        else {
-            mode = (mode == MODE_UNKNOWN ? MODE_CGI : mode);
+    purecgi_nph_and_proctitle:
+        /*  determine whether pure CGI or NPH-CGI mode */
+        if (mode == MODE_UNKNOWN) {
+            mode = MODE_CGI;
+            if ((cp = getenv("SCRIPT_FILENAME")) != NULL) {
+                char *cp2 = cp;
+                if ((cp = strrchr(cp2, '/')) != NULL)
+                    ++cp;
+                else
+                    cp = cp2;
+                if (!strncasecmp(cp, "nph-", 4))
+                    mode = MODE_NPHCGI;
+            }
         }
 
-        /* set the command line for ``ps'' output */
-        sprintf(ca, "%s %s [%sCGI/SSSL]", argv[0], source, mode == MODE_NPHCGI ? "NPH-" : "");
-        argv[0] = strdup(ca);
+#if HAVE_SETPROCTITLE
+        /* set the command line for ps output */
+        setproctitle("%s %s [%sCGI/%s]", argv[0], source, mode == MODE_NPHCGI ? "NPH-" : "", sssl_standalone);
+#else
+        (void)sssl_standalone;
+#endif
     }
     /*
      *  Stand-Alone inside Webserver environment:
@@ -562,42 +439,25 @@ int main(int argc, char **argv, char **env)
      *         argv[optind]=/path/to/script.cgi
      *         argv[optind+1]=query-string
      */
-    else if (   cpCGIgi[0] != NUL
-             && ( (   optind == argc-1 
-                   && (   cpCGIqs[0] == NUL 
+    else if (   cpCGIgi[0] != '\0'
+             && ( (   optind == argc-1
+                   && (   cpCGIqs[0] == '\0'
                        || fCGIqsEqualChar      ) ) ||
-                  (   optind == argc-2 
-                   && !fCGIqsEqualChar 
-                   && stringEQ(argv[optind+1], cpCGIqs)) ) ) {
+                  (   optind == argc-2
+                   && !fCGIqsEqualChar
+                   && !strcmp(argv[optind+1], cpCGIqs)) ) ) {
 
         if (strncasecmp(cpCGIgi, "CGI/1", 5) != 0) {
             fprintf(stderr, "ePerl:Error: Unknown gateway interface: NOT CGI/1.x\n");
-            CU(EX_IOERR);
+            return EX_IOERR;
         }
 
-        /*  CGI/1.1 or NPH-CGI/1.1 script, 
+        /*  CGI/1.1 or NPH-CGI/1.1 script,
             source in ARGV */
         source = argv[optind];
+        sssl_standalone = "stand-alone";
 
-        /*  determine whether pure CGI or NPH-CGI mode */ 
-        if ((cp = getenv("SCRIPT_FILENAME")) != NULL) { 
-            strcpy(ca, cp);
-            if ((cp = strrchr(ca, '/')) != NULL) 
-                *cp++ = NUL;
-            else 
-                cp = ca;
-            if (strncasecmp(cp, "nph-", 4) == 0) 
-                mode = (mode == MODE_UNKNOWN ? MODE_NPHCGI : mode);
-            else
-                mode = (mode == MODE_UNKNOWN ? MODE_CGI : mode);
-        }
-        else {
-            mode = (mode == MODE_UNKNOWN ? MODE_CGI : mode);
-        }
-
-        /* set the command line for ``ps'' output */
-        sprintf(ca, "%s %s [%sCGI/stand-alone]", argv[0], source, mode == MODE_NPHCGI ? "NPH-" : "");
-        argv[0] = strdup(ca);
+        goto purecgi_nph_and_proctitle;
     }
     /*
      *  Stand-Alone outside Webserver environment:
@@ -614,9 +474,9 @@ int main(int argc, char **argv, char **env)
      *      optind=argc-1
      *      argv[optind]=script
      */
-    else if (   cpCGIgi[0] == NUL 
-             && cpCGIpt[0] == NUL
-             && cpCGIqs[0] == NUL 
+    else if (   cpCGIgi[0] == '\0'
+             && cpCGIpt[0] == '\0'
+             && cpCGIqs[0] == '\0'
              && optind == argc-1  ) {
 
         /*  stand-alone filter, source as argument:
@@ -625,249 +485,220 @@ int main(int argc, char **argv, char **env)
         mode   = (mode == MODE_UNKNOWN ? MODE_FILTER : mode);
 
         /*  provide flexibility by recognizing "-" for stdin */
-        if (stringEQ(source, "-")) {
+        if (!strcmp(source, "-")) {
             /* store stdin to tmpfile */
-            source = mytmpfile("ePerl.stdin");
-            if ((fp = fopen(source, "w")) == NULL) {
-                PrintError(mode, source, NULL, NULL, "Cannot open tmpfile `%s' for writing", source);
-                CU(EX_IOERR);
+            struct tmpfile tmp = mytmpfile(tmpfile_stdin);
+            if (tmp.fd == -1) {
+                PrintError(mode, source, NULL, NULL, NULL, "Cannot open tmpfile for writing");
+                return EX_IOERR;
             }
-            while ((c = fgetc(stdin)) != EOF) {
-                fputc(c, fp);
+            source = tmp.filename;
+            if (!(fp = fdopen(tmp.fd, "w")) || !ePerl_CopyFILE(stdin, fp) || fclose(fp)) {
+                PrintError(mode, source, NULL, NULL, NULL, "Cannot copy stdin: %s", strerror(errno));
+                return EX_IOERR;
             }
-            fclose(fp); fp = NULL;
 
             /* stdin script implies keeping of cwd */
-            keepcwd = TRUE;
+            keepcwd = true;
         }
     }
-    /* 
+    /*
      *   Any other calling environment is an error...
      */
     else {
-        fprintf(stderr, "ePerl:Error: Missing required file to process\n");
-        fprintf(stderr, "ePerl:Error: Use either a filename, `-' for STDIN or PATH_TRANSLATED.\n");
-        fprintf(stderr, "Try `%s --help' for more information.\n", progname);
-        myexit(EX_USAGE);
+        fprintf(stderr, "ePerl:Error: Missing required file to process\n"
+                        "ePerl:Error: Use either a filename, '-' for STDIN or PATH_TRANSLATED.\n"
+                        "Try %s --help for more information.\n",
+                        progname);
+        return EX_USAGE;
     }
 
     /* set default delimiters */
-    if (ePerl_begin_delimiter == NULL) {
-        if (mode == MODE_FILTER)
-            ePerl_begin_delimiter = BEGIN_DELIMITER_FILTER;
-        else
-            ePerl_begin_delimiter = BEGIN_DELIMITER_CGI;
-    }
-    if (ePerl_end_delimiter == NULL) {
-        if (mode == MODE_FILTER)
-            ePerl_end_delimiter = END_DELIMITER_FILTER;
-        else
-            ePerl_end_delimiter = END_DELIMITER_CGI;
-    }
-    if (fNoCase)
-        ePerl_case_sensitive_delimiters = FALSE;
-    else
-        ePerl_case_sensitive_delimiters = TRUE;
+    if (ePerl_begin_delimiter == NULL)
+        ePerl_begin_delimiter = (mode == MODE_FILTER) ? "<:" : "<?";
+    if (ePerl_end_delimiter == NULL)
+        ePerl_end_delimiter   = (mode == MODE_FILTER) ? ":>" : "!>";
 
     /* the built-in GIF images */
-    if ((mode == MODE_CGI || mode == MODE_NPHCGI) && (cp = getenv("PATH_INFO")) != NULL) { 
-        if (stringEQ(cp, "/logo.gif")) {
-            give_img_logo();
-            myexit(0);
+    if ((mode == MODE_CGI || mode == MODE_NPHCGI) && (cp = getenv("PATH_INFO")) != NULL) {
+        if (!strcmp(cp, "/logo.gif")) {
+            give_img(mode, ePerl_LOGO, ePerl_LOGO_size, "gif");
+            return 0;
         }
-        else if (stringEQ(cp, "/powered.gif")) {
-            give_img_powered();
-            myexit(0);
+        else if (!strcmp(cp, "/powered.gif")) {
+            give_img(mode, ePerl_POWERED, ePerl_POWERED_size, "png");
+            return 0;
         }
     }
 
-    /* CGI modes imply 
-       - Preprocessor usage 
+    /* CGI modes imply
+       - Preprocessor usage
        - HTML entity conversions
        - adding of DOCUMENT_ROOT to include paths */
     if (mode == MODE_CGI || mode == MODE_NPHCGI) {
-        fPP = TRUE;
-        ePerl_convert_entities = TRUE;
+        fPP = true;
+        ePerl_convert_entities = true;
         if ((cp = getenv("DOCUMENT_ROOT")) != NULL)
             RememberINC(cp);
     }
 
-    /* check for valid source file */
-    if (*source == NUL) {
-        PrintError(mode, "", NULL, NULL, "Filename is empty");
-        CU(mode == MODE_FILTER ? EX_IOERR : EX_OK);
-    }
-
     /* check for existing source file */
     if ((stat(source, &st)) != 0) {
-        PrintError(mode, source, NULL, NULL, "File `%s' not exists", source);
-        CU(mode == MODE_FILTER ? EX_IOERR : EX_OK);
+        PrintError(mode, source, NULL, NULL, NULL, "%s does not exist", source);
+        return mode == MODE_FILTER ? EX_IOERR : EX_OK;
     }
 
     /*
      * Security Checks for the CGI modes
      */
     if (mode == MODE_CGI || mode == MODE_NPHCGI) {
-
         /*
-         *
          *  == General Security ==
-         *
          */
-
         /* general security check: allowed file extension */
         if (CGI_NEEDS_ALLOWED_FILE_EXT) {
-            allow = FALSE;
+            allow = false;
             n = strlen(source);
-            for (i = 0; allowed_file_ext[i] != NULL; i++) {
+            for (size_t i = 0; i < sizeof(allowed_file_ext) / sizeof(*allowed_file_ext); ++i) {
                 k = strlen(allowed_file_ext[i]);
-                if (stringEQ(source+n-k, allowed_file_ext[i])) 
-                    allow = TRUE;
+                if (!strcmp(source+n-k, allowed_file_ext[i]))
+                    allow = true;
             }
             if (!allow) {
-                PrintError(mode, source, NULL, NULL, "File `%s' is not allowed to be interpreted by ePerl (wrong extension!)", source);
-                CU(EX_OK);
+                PrintError(mode, source, NULL, NULL, NULL, "File %s is not allowed to be interpreted by ePerl (wrong extension!)", source);
+                return EX_OK;
             }
         }
 
         /*
-         *
          *  == Perl Security ==
-         *
          */
-
-        /* perhaps force Taint mode */
         if (CGI_MODES_FORCE_TAINTING)
-            fTaint = TRUE;
-
-        /* perhaps force Warnings */
+            fTaint = true;
         if (CGI_MODES_FORCE_WARNINGS)
-            fWarn = TRUE;
+            fWarn = true;
 
         /*
-         *
          * == UID/GID switching ==
-         *
          */
-
         /* we can only do a switching if we have euid == 0 (root) */
         if (geteuid() == 0) {
-
-            fOkSwitch = TRUE;
+            fOkSwitch = true;
 
             /* get our real user id (= caller uid) */
             uid = getuid();
-    
+
             /* security check: valid caller uid */
             pw = getpwuid(uid);
             if (SETUID_NEEDS_VALID_CALLER_UID && pw == NULL) {
                 if (DO_FOR_FAILED_STEP == STOP_AND_ERROR) {
-                    PrintError(mode, source, NULL, NULL, "Invalid UID %d of caller", uid);
-                    CU(EX_OK);
+                    PrintError(mode, source, NULL, NULL, NULL, "Invalid UID %d of caller", uid);
+                    return EX_OK;
                 }
                 else
-                    fOkSwitch = FALSE;
+                    fOkSwitch = false;
             }
             else {
                 /* security check: allowed caller uid */
                 if (SETUID_NEEDS_ALLOWED_CALLER_UID) {
-                    allow = FALSE;
-                    for (i = 0; allowed_caller_uid[i] != NULL; i++) {
+                    allow = false;
+                    for (size_t i = 0; i < sizeof(allowed_caller_uid) / sizeof(*allowed_caller_uid); ++i) {
                         if (isdigit(allowed_caller_uid[i][0]))
                             pw2 = getpwuid(atoi(allowed_caller_uid[i]));
                         else
                             pw2 = getpwnam(allowed_caller_uid[i]);
-                        if (stringEQ(pw->pw_name, pw2->pw_name)) {
-                            allow = TRUE;
+                        if (pw2 && !strcmp(pw->pw_name, pw2->pw_name)) {
+                            allow = true;
                             break;
                         }
                     }
                     if (!allow) {
                         if (DO_FOR_FAILED_STEP == STOP_AND_ERROR) {
-                            PrintError(mode, source, NULL, NULL, "UID %d of caller not allowed", uid);
-                            CU(EX_OK);
+                            PrintError(mode, source, NULL, NULL, NULL, "UID %d of caller not allowed", uid);
+                            return EX_OK;
                         }
                         else
-                            fOkSwitch = FALSE;
+                            fOkSwitch = false;
                     }
                 }
             }
-    
+
             /* security check: valid owner UID */
             pw = getpwuid(st.st_uid);
-            if (SETUID_NEEDS_VALID_OWNER_UID && pw == NULL) 
+            if (SETUID_NEEDS_VALID_OWNER_UID && pw == NULL)
                 if (DO_FOR_FAILED_STEP == STOP_AND_ERROR) {
-                    PrintError(mode, source, NULL, NULL, "Invalid UID %d of owner", st.st_uid);
-                    CU(EX_OK);
+                    PrintError(mode, source, NULL, NULL, NULL, "Invalid UID %d of owner", st.st_uid);
+                    return EX_OK;
                 }
                 else
-                    fOkSwitch = FALSE;
-            else 
+                    fOkSwitch = false;
+            else
                 uid = pw->pw_uid;
-    
+
             /* security check: valid owner GID */
             gr = getgrgid(st.st_gid);
-            if (SETUID_NEEDS_VALID_OWNER_GID && gr == NULL) 
+            if (SETUID_NEEDS_VALID_OWNER_GID && gr == NULL)
                 if (DO_FOR_FAILED_STEP == STOP_AND_ERROR) {
-                    PrintError(mode, source, NULL, NULL, "Invalid GID %d of owner", st.st_gid);
-                    CU(EX_OK);
+                    PrintError(mode, source, NULL, NULL, NULL, "Invalid GID %d of owner", st.st_gid);
+                    return EX_OK;
                 }
                 else
-                    fOkSwitch = FALSE;
-            else 
+                    fOkSwitch = false;
+            else
                 gid = gr->gr_gid;
-    
+
             /* security check: file has to stay below owner homedir */
             if (fOkSwitch && SETUID_NEEDS_BELOW_OWNER_HOME) {
                 /* preserve current working directory */
-                cwd2 = getcwd(NULL, 1024);
+                cwd = cwd != -1 ? cwd : open(".", O_PATH | O_CLOEXEC);
 
                 /* determine physical homedir of owner */
                 pw = getpwuid(st.st_uid);
                 if (chdir(pw->pw_dir) == -1) {
                     if (DO_FOR_FAILED_STEP == STOP_AND_ERROR) {
-                        PrintError(mode, source, NULL, NULL, "Invalid homedir ``%s'' of file owner", pw->pw_dir);
-                        CU(EX_OK);
+                        PrintError(mode, source, NULL, NULL, NULL, "Invalid homedir %s of file owner", pw->pw_dir);
+                        return EX_OK;
                     }
-                    else 
-                        fOkSwitch = FALSE;
+                    else
+                        fOkSwitch = false;
                 }
                 else {
-                    dir_home = getcwd(NULL, 1024);
+                    char *dir_home = getcwd(NULL, 0);
 
                     /* determine physical dir of file */
-                    strcpy(dir_tmp, source);
-                    if ((cp = strrchr(dir_tmp, '/')) == NULL) {
+                    if ((cp = strrchr(source, '/')) == NULL) {
                         if (DO_FOR_FAILED_STEP == STOP_AND_ERROR) {
-                            PrintError(mode, source, NULL, NULL, "Invalid script ``%s'': no absolute path", source);
-                            CU(EX_OK);
+                            PrintError(mode, source, NULL, NULL, NULL, "Invalid script %s: no absolute path", source);
+                            return EX_OK;
                         }
-                        else 
-                            fOkSwitch = FALSE;
+                        else
+                            fOkSwitch = false;
                     }
                     else {
-                        *cp = NUL;
-                        if (chdir(dir_tmp) == -1) {
+                        *cp = '\0';
+                        int ch = chdir(source);
+                        *cp = '/';
+                        if (ch == -1) {
                             if (DO_FOR_FAILED_STEP == STOP_AND_ERROR) {
-                                PrintError(mode, source, NULL, NULL, "Invalid script ``%s'': cannot chdir to its location", source);
-                                CU(EX_OK);
+                                PrintError(mode, source, NULL, NULL, NULL, "Invalid script %s: cannot chdir to its location", source);
+                                return EX_OK;
                             }
-                            else 
-                                fOkSwitch = FALSE;
+                            else
+                                fOkSwitch = false;
                         }
                         else {
-                            dir_script = getcwd(NULL, 1024);
-        
+                            char *dir_script = getcwd(NULL, 0);
+
                             /* dir_home has to be a prefix of dir_script */
                             if (strncmp(dir_script, dir_home, strlen(dir_home)) < 0) {
                                 if (DO_FOR_FAILED_STEP == STOP_AND_ERROR) {
-                                    PrintError(mode, source, NULL, NULL, "Invalid script ``%s'': does not stay below homedir of owner", source);
-                                    CU(EX_OK);
+                                    PrintError(mode, source, NULL, NULL, NULL, "Invalid script %s: does not stay below homedir of owner", source);
+                                    return EX_OK;
                                 }
-                                else 
-                                    fOkSwitch = FALSE;
+                                else
+                                    fOkSwitch = false;
                             }
-            
+
                             free(dir_script);
                         }
                     }
@@ -875,20 +706,18 @@ int main(int argc, char **argv, char **env)
                 }
 
                 /* restore original cwd */
-                chdir(cwd2);
-        
-                free(cwd2);
+                fchdir(cwd);
             }
-    
+
             if (fOkSwitch && uid != 0 && gid != 0) {
                 /* switch to new uid/gid */
                 if (((setgid(gid)) != 0) || (initgroups(pw->pw_name,gid) != 0)) {
-                    PrintError(mode, source, NULL, NULL, "Unable to set GID %d: setgid/initgroups failed", gid);
-                    CU(mode == MODE_FILTER ? EX_IOERR : EX_OK);
+                    PrintError(mode, source, NULL, NULL, NULL, "Unable to set GID %d: setgid/initgroups failed", gid);
+                    return mode == MODE_FILTER ? EX_IOERR : EX_OK;
                 }
                 if ((setuid(uid)) != 0) {
-                    PrintError(mode, source, NULL, NULL, "Unable to set UID %d: setuid failed", uid);
-                    CU(mode == MODE_FILTER ? EX_IOERR : EX_OK);
+                    PrintError(mode, source, NULL, NULL, NULL, "Unable to set UID %d: setuid failed", uid);
+                    return mode == MODE_FILTER ? EX_IOERR : EX_OK;
                 }
             }
         }
@@ -896,362 +725,184 @@ int main(int argc, char **argv, char **env)
 
     /* Security! Eliminate effective root permissions if we are running setuid */
     if (geteuid() == 0) {
-        uid = getuid();
-        gid = getgid();
-#ifdef HAVE_SETEUID
-        seteuid(uid);
-#else
-        /* HP/UX and others eliminate the effective UID with setuid(uid) ! */
-        setuid(uid);
-#endif
-#ifdef HAVE_SETEGID
-        setegid(uid);
-#else
-        /* HP/UX and others eliminate the effective GID with setgid(gid) ! */
-        setgid(gid);
-#endif
+        setegid(getgid());
+        seteuid(getuid());
     }
 
     /* read source file into internal buffer */
-    if ((cpBuf = ePerl_ReadSourceFile(source, &cpBuf, &nBuf)) == NULL) {
-        PrintError(mode, source, NULL, NULL, "Cannot open source file `%s' for reading\n%s", source, ePerl_GetError);
-        CU(mode == MODE_FILTER ? EX_IOERR : EX_OK);
+    if (!ePerl_ReadSourceFile(source, &cpBufScript, &nBuf)) {
+        PrintError(mode, source, NULL, NULL, NULL, "Cannot open source file %s for reading\n%s", source, ePerl_ErrorString);
+        return mode == MODE_FILTER ? EX_IOERR : EX_OK;
     }
 
     /* strip shebang prefix */
-    if (strncmp(cpBuf, "#!", 2) == 0) {
-        for (cpScript = cpBuf;
-             (*cpScript != ' ' && *cpScript != '\t' && *cpScript != '\n') && (cpScript-cpBuf < nBuf);
-             cpScript++)
-            ;
-        for (cpScript = cpBuf;
-             *cpScript != '\n' && (cpScript-cpBuf < nBuf);
-             cpScript++)
-            ;
-        cpScript++;
+    cpScript = cpBufScript;
+    if (strncmp(cpScript, "#!", 2) == 0) {
+        char *line = memchr(cpBufScript, '\n', nBuf);
+        if (!line)
+            cpScript = "";
+        else
+            cpScript = line + 1;
     }
-    else
-        cpScript = cpBuf;
 
     /* now set the additional env vars */
-    env = mysetenv(env, "SCRIPT_SRC_PATH", "%s", abspath(source));
-    env = mysetenv(env, "SCRIPT_SRC_PATH_FILE", "%s", filename(source));
-    env = mysetenv(env, "SCRIPT_SRC_PATH_DIR", "%s", abspath(dirname(source)));
-    if ((cpPath = getenv("PATH_INFO")) != NULL) {
-        if ((cpHost = getenv("SERVER_NAME")) == NULL)
-            cpHost = "localhost";
-        cpPort = getenv("SERVER_PORT");
-        if (stringEQ(cpPort, "80"))
-            cpPort = NULL;
-        sprintf(ca, "http://%s%s%s%s", 
-                cpHost, cpPort != NULL ? ":" : "", cpPort != NULL ? cpPort : "", cpPath);
-        env = mysetenv(env, "SCRIPT_SRC_URL", "%s", ca);
-        env = mysetenv(env, "SCRIPT_SRC_URL_FILE", "%s", filename(ca));
-        env = mysetenv(env, "SCRIPT_SRC_URL_DIR", "%s", dirname(ca));
-    }
-    else {
-        env = mysetenv(env, "SCRIPT_SRC_URL", "file://%s", abspath(source));
-        env = mysetenv(env, "SCRIPT_SRC_URL_FILE", "%s", filename(source));
-        env = mysetenv(env, "SCRIPT_SRC_URL_DIR", "file://%s", abspath(source));
+    {
+        char *realsource = realpath(source, NULL), *fellbacksource = realsource ?: (char *)source, *cpPath;
+        char *bn = basename(fellbacksource);
+        putenvf("SCRIPT_SRC_PATH=%s", fellbacksource);
+        putenvf("SCRIPT_SRC_PATH_FILE=%s", bn);
+        putenvf("SCRIPT_SRC_PATH_DIR=%.*s", (int)(bn - fellbacksource) ?: 1, fellbacksource);
+
+        if ((cpPath = getenv("PATH_INFO")) != NULL) {
+            const char *cpHost = getenv("SERVER_NAME") ?: "localhost";
+            const char *cpPort = getenv("SERVER_PORT");
+            if (cpPort && !strcmp(cpPort, "80"))
+                cpPort = NULL;
+
+            char *fullurl;
+            int fullurllen = asprintf(&fullurl, "http://%s%.*s%s%s", cpHost, !!cpPort, ":", cpPort ?: "", cpPath);
+            bn = fullurl[fullurllen - 1] == '/' ? fullurl + fullurllen : basename(fullurl);
+            putenvf("SCRIPT_SRC_URL=%s", fullurl);
+            putenvf("SCRIPT_SRC_URL_FILE=%s", bn);
+            putenvf("SCRIPT_SRC_URL_DIR=%.*s", (int)(bn - fullurl) ?: 1, fullurl);
+            free(fullurl);
+        }
+        else {
+            putenvf("SCRIPT_SRC_URL=file://%s", fellbacksource);
+            putenvf("SCRIPT_SRC_URL_FILE=%s", bn);
+            putenvf("SCRIPT_SRC_URL_DIR=file://%.*s", (int)(bn - fellbacksource) ?: 1, fellbacksource);
+        }
+        free(realsource);
     }
 
-    env = mysetenv(env, "SCRIPT_SRC_SIZE", "%d", nBuf);
+    putenvf("SCRIPT_SRC_SIZE=%zu", nBuf);
     stat(source, &st);
-    env = mysetenv(env, "SCRIPT_SRC_MODIFIED", "%d", st.st_mtime);
-    cp = ctime(&(st.st_mtime));
-    cp[strlen(cp)-1] = NUL;
-    env = mysetenv(env, "SCRIPT_SRC_MODIFIED_CTIME", "%s", cp);
-    env = mysetenv(env, "SCRIPT_SRC_MODIFIED_ISOTIME", "%s", isotime(&(st.st_mtime)));
+    struct tm *tm = localtime(&st.st_mtime);
+    putenvf("SCRIPT_SRC_MODIFIED=%lld", (long long)st.st_mtime);
+    putenvf("SCRIPT_SRC_MODIFIED_CTIME=%.24s", ctime(&st.st_mtime));
+    putenvf("SCRIPT_SRC_MODIFIED_ISOTIME=%02d-%02d-%04d %02d:%02d", tm->tm_mday, tm->tm_mon+1, tm->tm_year+1900, tm->tm_hour, tm->tm_min);
     if ((pw = getpwuid(st.st_uid)) != NULL)
-        env = mysetenv(env, "SCRIPT_SRC_OWNER", "%s", pw->pw_name);
+        putenvf("SCRIPT_SRC_OWNER=%s", pw->pw_name);
     else
-        env = mysetenv(env, "SCRIPT_SRC_OWNER", "unknown-uid-%d", st.st_uid);
-    env = mysetenv(env, "VERSION_INTERPRETER", "%s", ePerl_WebID);
-    env = mysetenv(env, "VERSION_LANGUAGE", "Perl/%s", AC_perl_vers);
+        putenvf("SCRIPT_SRC_OWNER=unknown-uid-%d", st.st_uid);
+    putenvf("VERSION_INTERPRETER=ePerl/%s", EPERL_VERSION_SHORT);
+    putenvf("VERSION_LANGUAGE=Perl/%s", AC_perl_vers);
 
+    char *sourcedir = dirname(strdup(source));
     /* optionally run the ePerl preprocessor */
     if (fPP) {
         /* switch to directory where script stays */
-        getcwd(cwd, MAXPATHLEN);
-        strcpy(sourcedir, source);
-        for (cp = sourcedir+strlen(sourcedir); cp > sourcedir && *cp != '/'; cp--)
-            ;
-        *cp = NUL;
-        chdir(sourcedir);
+        cwd = cwd != -1 ? cwd : open(".", O_PATH | O_CLOEXEC);
+        if (strcmp(sourcedir, "."))
+            chdir(sourcedir);
         /* run the preprocessor */
-        if ((cpBuf3 = ePerl_PP(cpScript, RememberedINC)) == NULL) {
-            PrintError(mode, source, NULL, NULL, "Preprocessing failed for `%s': %s", source, ePerl_PP_GetError());
-            CU(mode == MODE_FILTER ? EX_IOERR : EX_OK);
+        char *cpBufPP = ePerl_PP(cpScript, RememberedINC, RememberedINCLen, ePerl_begin_delimiter, ePerl_end_delimiter, ePerl_case_sensitive_delimiters);
+        if (cpBufPP == NULL) {
+            PrintError(mode, source, NULL, NULL, NULL, "Preprocessing failed for %s: %s", source, ePerl_ErrorString);
+            return mode == MODE_FILTER ? EX_IOERR : EX_OK;
         }
-        cpScript = cpBuf3;
+        cpScript = cpBufPP;
         /* switch to previous dir */
-        chdir(cwd);
+        fchdir(cwd);
+        free(cpBufScript);
+        cpBufScript = cpBufPP;
     }
 
-    /* convert bristled source to valid Perl code */
-    if ((cpBuf2 = ePerl_Bristled2Plain(cpScript)) == NULL) {
-        PrintError(mode, source, NULL, NULL, "Cannot convert bristled code file `%s' to pure HTML", source);
-        CU(mode == MODE_FILTER ? EX_IOERR : EX_OK);
+    /* convert sprinkled source to valid Perl code */
+    if ((cpBufSprinkled2Plain = ePerl_Sprinkled2Plain(cpScript, ePerl_begin_delimiter, ePerl_end_delimiter, ePerl_case_sensitive_delimiters, ePerl_convert_entities)) == NULL) {
+        PrintError(mode, source, NULL, NULL, NULL, "Cannot convert sprinkled code file %s to pure HTML: %s", source, ePerl_ErrorString);
+        return mode == MODE_FILTER ? EX_IOERR : EX_OK;
     }
-    cpScript = cpBuf2;
+    cpScript = cpBufSprinkled2Plain;
+    free(cpBufScript);
 
     /* write buffer to temporary script file */
-    strcpy(perlscript, mytmpfile("ePerl.script"));
-#ifndef DEBUG_ENABLED
-    unlink(perlscript);
-#endif
-    if ((fp = fopen(perlscript, "w")) == NULL) {
-        PrintError(mode, source, NULL, NULL, "Cannot open Perl script file `%s' for writing", perlscript);
-        CU(mode == MODE_FILTER ? EX_IOERR : EX_OK);
+    struct tmpfile perlscript = mytmpfile(tmpfile_script);
+    if (perlscript.fd == -1 || (fp = fdopen(perlscript.fd, "w")) == NULL || fputs(cpScript, fp) == EOF || fclose(fp)) {
+        PrintError(mode, source, NULL, NULL, NULL, "Cannot open Perl script file %s for writing", perlscript.filename);
+        return mode == MODE_FILTER ? EX_IOERR : EX_OK;
     }
-    fwrite(cpScript, strlen(cpScript), 1, fp);
-    fclose(fp); fp = NULL;
 
     /* in Debug mode output the script to the console */
     if (fDebug) {
         if ((fp = fopen("/dev/tty", "w")) == NULL) {
-            PrintError(mode, source, NULL, NULL, "Cannot open /dev/tty for debugging message");
-            CU(mode == MODE_FILTER ? EX_IOERR : EX_OK);
+            PrintError(mode, source, NULL, NULL, NULL, "Cannot open /dev/tty for debugging message");
+            return mode == MODE_FILTER ? EX_IOERR : EX_OK;
         }
-        fprintf(fp, "----internally created Perl script-----------------------------------\n");
-        fwrite(cpScript, strlen(cpScript)-1, 1, fp);
-        if (cpScript[strlen(cpScript)-1] == '\n') 
-            fprintf(fp, "%c", cpScript[strlen(cpScript)-1]);
-        else 
-            fprintf(fp, "%c\n", cpScript[strlen(cpScript)-1]);
-        fprintf(fp, "----internally created Perl script-----------------------------------\n");
-        fclose(fp); fp = NULL;
+        fputs("----internally created Perl script-----------------------------------\n", fp);
+        fputs(cpScript, fp);
+        if (cpScript[strlen(cpScript) - 1] != '\n')
+            fputc('\n', fp);
+        fputs("----internally created Perl script-----------------------------------\n", fp);
+        fclose(fp);
     }
-
-    /* open a file for Perl's STDOUT channel
-       and redirect stdout to the new channel */
-    strcpy(perlstdout, mytmpfile("ePerl.stdout"));
-#ifndef DEBUG_ENABLED
-    unlink(perlstdout);
-#endif
-    if ((out = fopen(perlstdout, "w")) == NULL) {
-        PrintError(mode, source, NULL, NULL, "Cannot open STDOUT file `%s' for writing", perlstdout);
-        CU(mode == MODE_FILTER ? EX_IOERR : EX_OK);
-    }
-    IO_redirect_stdout(out);
-
-    /* open a file for Perl's STDERR channel 
-       and redirect stderr to the new channel */
-    strcpy(perlstderr, mytmpfile("ePerl.stderr"));
-#ifndef DEBUG_ENABLED
-    unlink(perlstderr);
-#endif
-    if ((er = fopen(perlstderr, "w")) == NULL) {
-        PrintError(mode, source, NULL, NULL, "Cannot open STDERR file `%s' for writing", perlstderr);
-        CU(mode == MODE_FILTER ? EX_IOERR : EX_OK);
-    }
-    IO_redirect_stderr(er);
-
-    /*  now allocate the Perl interpreter  */
-    my_perl = perl_alloc();   
-    perl_construct(my_perl); 
-    /* perl_destruct_level = 1; */
-
-    /*  initialise the Perl Locale environment  */
-#if AC_perl_vnum < 500400
-    perl_init_i18nl14n(1); /* Perl 5.003 or lower */
-#else
-    perl_init_i18nl10n(1); /* Perl 5.004 or higher */
-#endif
+    free(cpBufSprinkled2Plain);
 
     /*  create command line...  */
-    myargc = 0;
+    int myargc = 0;
+    char **myargv = reallocarray(NULL, 1 + fTaint + fWarn + 2 * RememberedINCLen + 1 + 1, sizeof(*myargv));
     /*  - program name and possible -T -w options */
     myargv[myargc++] = progname;
-    if (fTaint) 
+    if (fTaint)
         myargv[myargc++] = "-T";
-    if (fWarn) 
+    if (fWarn)
         myargv[myargc++] = "-w";
     /*  - previously remembered Perl 5 INC entries (option -I) */
-    for (i = 0; RememberedINC[i] != NULL; i++) {
+    for (size_t i = 0; i != RememberedINCLen; ++i) {
         myargv[myargc++] = "-I";
-        myargv[myargc++] = RememberedINC[i];
+        myargv[myargc++] = (char *)RememberedINC[i];
     }
     /*  - and the script itself  */
-    myargv[myargc++] = perlscript;   
+    myargv[myargc++] = perlscript.filename;
+    myargv[myargc]   = NULL;
 
-    /*  now parse the script! 
-        NOTICE: At this point, the script gets 
-        only _parsed_, not evaluated/executed!  */
-#ifdef HAVE_PERL_DYNALOADER
-    rc = perl_parse(my_perl, Perl5_XSInit, myargc, myargv, env);
-#else
-    rc = perl_parse(my_perl, NULL, myargc, myargv, env);
-#endif
-    if (rc != 0) { 
-        if (fCheck && mode == MODE_FILTER) {
-            fclose(er); er = NULL;
-            IO_restore_stdout();
-            IO_restore_stderr();
-            if ((cpBuf = ePerl_ReadErrorFile(perlstderr, perlscript, source)) != NULL) {
-                fprintf(stderr, cpBuf);
-            }
-            CU(EX_IOERR);
-        }
-        else {
-            fclose(er); er = NULL;
-            PrintError(mode, source, perlscript, perlstderr, "Perl parsing error (interpreter rc=%d)", rc);
-            CU(mode == MODE_FILTER ? EX_IOERR : EX_OK);
-        }
-    }
-
-    /* Stop when we are just doing a syntax check */
-    if (fCheck && mode == MODE_FILTER) {
-        fclose(er); er = NULL;
-        IO_restore_stdout();
-        IO_restore_stderr();
+    char *cpOut;
+    size_t nOut;
+    rc = Perl5_Run(myargc, myargv, mode, fCheck, keepcwd, &cwd, sourcedir, source, perlscript.filename, &cpOut, &nOut);
+    /*  Return code:
+     *     0: ok
+     *    -1: fCheck && mode == MODE_FILTER and
+     *        no error detected by perl_parse()
+     *    otherwise: error detected by perl_parse() or perl_run()
+     *  Error message has already been delivered bu Perl5_Run.
+     */
+    if (rc == -1) {
         fprintf(stderr, "%s syntax OK\n", source);
-        CU(EX_OK);
-    }
+        return EX_OK;
+    } else if (rc != 0)
+        return mode == MODE_FILTER ? EX_FAIL : EX_OK;
 
-    /* change to directory of script:
-       this actually is not important to us, but really useful 
-       for the ePerl source file programmer!! */
-    cwd[0] = NUL;
-    if (!keepcwd) {
-        /* if running as a Unix filter remember the cwd for outputfile */
-        if (mode == MODE_FILTER)
-            getcwd(cwd, MAXPATHLEN);
-        /* determine dir of source file and switch to it */
-        strcpy(sourcedir, source);
-        for (cp = sourcedir+strlen(sourcedir); cp > sourcedir && *cp != '/'; cp--)
-            ;
-        *cp = NUL;
-        chdir(sourcedir);
-    }
-
-    /*  Set the previously remembered Perl 5 scalars (option -d) */
-    Perl5_SetRememberedScalars();
-
-    /*  Force unbuffered I/O */
-    Perl5_ForceUnbufferedStdout();
-
-    /*  NOW IT IS TIME to evaluate/execute the script!!! */
-    rc = perl_run(my_perl);
-
-    /*  pre-close the handles, to be able to check
-        its size and to be able to display the contents */
-    fclose(out); out = NULL;
-    fclose(er);  er  = NULL;
-
-    /*  when the Perl interpreter failed or there
-        is data on stderr, we print a error page */
-    if (stat(perlstderr, &st) == 0)
-        size = st.st_size;
-    else
-        size = 0;
-    if (rc != 0 || size > 0) {
-        PrintError(mode, source, perlscript, perlstderr, "Perl runtime error (interpreter rc=%d)", rc);
-        CU(mode == MODE_FILTER ? EX_IOERR : EX_OK);
-    }
-
-    /*  else all processing was fine, so
-        we read in the stdout contents */
-    if ((cpOut = ePerl_ReadSourceFile(perlstdout, &cpOut, &nOut)) == NULL) {
-        PrintError(mode, source, NULL, NULL, "Cannot open STDOUT file `%s' for reading", perlstdout);
-        CU(mode == MODE_FILTER ? EX_IOERR : EX_OK);
-    }
-    stat(perlstdout, &st);
-
-    /* ok, now recover the stdout and stderr and
-       print out the real contents on stdout or outputfile */
-    IO_restore_stdout();
-    IO_restore_stderr();
-
-    /*  if we are running as a NPH-CGI/1.1 script
-        we had to provide the HTTP reponse headers ourself */
-    if (mode == MODE_NPHCGI) {
-        HTTP_PrintResponseHeaders(cpOut);
+    if (mode == MODE_NPHCGI || mode == MODE_CGI) {
+        /*  if we are running as a NPH-CGI/1.1 script
+            we had to provide the HTTP reponse headers ourself */
+        if (mode == MODE_NPHCGI) {
+            size_t skip = HTTP_PrintResponseHeaders(cpOut);
+            cpOut += skip;
+            nOut  -= skip;
+        }
 
         /* if there are no HTTP header lines, we print a basic
            Content-Type header which should be ok */
         if (!HTTP_HeadersExists(cpOut)) {
-            printf("Content-Type: text/html\n");
-            printf("Content-Length: %d\n", nOut);
-            printf("\n");
-        }
-    }
-    else if (mode == MODE_CGI) {
-        HTTP_StripResponseHeaders(&cpOut, &nOut);
-
-        /* if there are no HTTP header lines, we print a basic
-           Content-Type header which should be ok */
-        if (!HTTP_HeadersExists(cpOut)) {
-            printf("Content-Type: text/html\n");
-            printf("Content-Length: %d\n", nOut);
-            printf("\n");
-        }
-    }
-    else if (mode == MODE_FILTER) {
-        HTTP_StripResponseHeaders(&cpOut, &nOut);
-    }
-
-    /* now when the request was not a HEAD request we create the output */
-    cp = getenv("REQUEST_METHOD");
-    if (! ((mode == MODE_CGI || mode == MODE_NPHCGI) &&
-           cp != NULL && stringEQ(cp, "HEAD"))) {
-        if (outputfile != NULL && stringNE(outputfile, "-")) {
-            /* if we remembered current working dir, restore it now */
-            if (mode == MODE_FILTER && cwd[0] != NUL)
-                chdir(cwd);
-            /* open outputfile and write out the data */
-            if ((fp = fopen(outputfile, "w")) == NULL) {
-                PrintError(mode, source, NULL, NULL, "Cannot open output file `%s' for writing", outputfile);
-                CU(mode == MODE_FILTER ? EX_IOERR : EX_OK);
-            }
-            fwrite(cpOut, nOut, 1, fp);
-            fclose(fp); fp = NULL;
-        }
-        else {
-            /* data just goes to stdout */
-            fwrite(cpOut, nOut, 1, stdout);
-            /* make sure that the data is out before we exit */
-            fflush(stdout);
+            printf("Content-Type: text/html\r\n"
+                   "Content-Length: %zu\r\n"
+                   "\r\n",
+                   nOut);
         }
     }
 
-    CUS: /* the Clean Up Sequence */
-
-    /* Ok, the script got evaluated. Now we can destroy 
-       and de-allocate the Perl interpreter */
-    if (my_perl) {
-       perl_destruct(my_perl);                                                    
-       perl_free(my_perl);
+    /* now we create the output */
+    if (outputfile != NULL && strcmp(outputfile, "-")) {
+        /* if we remembered current working dir, restore it now */
+        if (mode == MODE_FILTER && cwd != -1)
+            fchdir(cwd);
+        /* open outputfile */
+        if (freopen(outputfile, "w", stdout) == NULL) {
+            PrintError(mode, source, NULL, NULL, NULL, "Cannot open output file %s for writing", outputfile);
+            return mode == MODE_FILTER ? EX_IOERR : EX_OK;
+        }
     }
-
-    /* close all still open file handles */
-    if (out)
-        fclose(out);
-    if (er)
-        fclose(er);
-    if (fp)
-        fclose(fp);
-
-    /* de-allocate the script buffer */
-    if (cpBuf)
-        free(cpBuf);
-    if (cpBuf2)
-        free(cpBuf2);
-    if (cpOut)
-        free(cpOut);
-
-    /* remove temporary files */
-#ifndef DEBUG_ENABLED
-    if (*perlstderr != NUL)
-        unlink(perlstderr);
-    if (*perlstdout != NUL)
-        unlink(perlstdout);
-    if (*perlscript != NUL)
-        unlink(perlscript);
-#endif
-
-    myexit(EXRC);
-    return EXRC; /* make -Wall happy ;-) */
+    /* and write out the data */
+    fwrite(cpOut, nOut, 1, stdout);
+    return rc;
 }
-
-/*EOF*/
