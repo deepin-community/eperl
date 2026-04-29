@@ -1,8 +1,49 @@
-eperl (2.2.14-23-deepin1) unstable; urgency=medium
+eperl (2.2.15-1+deb13u1) trixie; urgency=medium
 
-  * Rebuild
+  * Debian Team upload.
+  * d/p/0003: Pass environ to PERL_SYS_INIT()/perl_parse() implicitly
+              instead of explicitly to avoid the script getting
+              a truncated environment on Perl 5.40 (Closes: #1114004)
 
- -- Deepin Packages Builder <packages@deepin.org>  Thu, 24 Nov 2022 07:20:51 +0800
+ -- наб <nabijaczleweli@nabijaczleweli.xyz>  Tue, 09 Sep 2025 20:05:41 +0200
+
+eperl (2.2.15-1) unstable; urgency=medium
+
+  * Team upload of Debian team
+  * d/upstream/signing-key.asc: add
+  * d/watch: new for new upstream
+  * New upstream version 2.2.15 (+ changelog & NEWS)
+    Closes: #1085470, #1080494, #1044597
+    + d/p/: drop, applied upstream
+    + d/control: drop unneeded Build-Depends: shtool
+    + d/rules: clear out for new upstream
+    + d/docs: update for new upstream
+    + Forward configure --prefix to mod/Makefile.PL configuration
+    + Forward configure {C,CPP,LD}FLAGS to mod/Makefile.PL configuration
+    + Install upstream changelog
+    + Install upstream NEWS
+    + d/upstream/metadata: update for new upstream
+    + d/copyright: update for new upstream
+  * d/links: mention NEWS instead of README.Debian
+  * d/rules: hardening: bindnow -> all
+  * Standards-Version: 4.7.0 (routine-update)
+  * debhelper-compat 13 (routine-update)
+  * Rules-Requires-Root: no (routine-update)
+  * d/eperl.lintian-overrides: ignore intentional national-encoding
+  * Install /usr/share/doc/eperl/utils/del2del as executable (Closes: #1082546)
+  * d/control: Build-Depends: perl (>= 5.8.1) (unneeded since sarge)
+                           -> perl:any (fixing cross-builds)
+
+ -- наб <nabijaczleweli@nabijaczleweli.xyz>  Sun, 17 Nov 2024 23:10:38 +0100
+
+eperl (2.2.14-24) unstable; urgency=medium
+
+  * Debian Team upload.
+
+  [ Niko Tyni ]
+  * Fix type confusion with getopt_long(). (Closes: #1074939)
+
+ -- gregor herrmann <gregoa@debian.org>  Fri, 09 Aug 2024 01:39:42 +0200
 
 eperl (2.2.14-23) unstable; urgency=medium
 

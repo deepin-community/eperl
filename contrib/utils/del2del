@@ -1,10 +1,7 @@
-:
-eval 'exec perl -S $0 ${1+"$@"}'
-    if $running_under_some_shell;
-##
+#!/usr/bin/perl
+# SPDX-License-Identifier: Artistic-1.0-Perl OR GPL-2.0-only
+##  Copyright (c) 1997 Ralf S. Engelschall, All Rights Reserved.
 ##  del2del -- Change ePerl block delimiters
-##  Copyright (c) 1997 Ralf S. Engelschall, All Rights Reserved. 
-##
 
 if ($#ARGV < 4) {
     print STDERR "$0: ERROR: Bad arguments\n";
@@ -13,16 +10,16 @@ if ($#ARGV < 4) {
     exit 1
 }
 
-$obd = quotemeta(shift ARGV);
-$oed = quotemeta(shift ARGV);
-$nbd = shift ARGV;
-$ned = shift ARGV;
+$obd = quotemeta(shift @ARGV);
+$oed = quotemeta(shift @ARGV);
+$nbd = shift @ARGV;
+$ned = shift @ARGV;
 
 foreach $file (@ARGV) {
     print STDERR "Converting $file...";
-    system("cp $file $file.old");
-    open(IN, "<$file.old");
-    open(OUT, ">$file");
+    rename("$file", "$file.old") or next;
+    open(IN, "<", "$file.old");
+    open(OUT, ">", "$file");
     while (<IN>) {
         s|$obd|$nbd|go;
         s|$oed|$ned|go;
@@ -32,5 +29,3 @@ foreach $file (@ARGV) {
     close(IN);
     print STDERR "Done.\n";
 }
-
-##EOF##

@@ -1,19 +1,10 @@
-##
-##  Makefile.PL -- MakeMaker config file
-##
+# SPDX-License-Identifier: Artistic-1.0-Perl OR GPL-2.0-only
 
 use ExtUtils::MakeMaker;
-
-#   avoid implicit conversion by MakeMaker 
-#   which is introduced by a not very nice Warning... 
-use Cwd;
-($root = cwd()) =~ s|/[^/]+/[^/]+/?$||;
 
 WriteMakefile(
     'NAME'         => 'Parse::ePerl',
     'VERSION_FROM' => 'ePerl.pm',
-    'INC'          => "-I$root", 
-    'LIBS'         => ["-L$root -leperl"],
+    'INC'          => "-I../..",
+    'LIBS'         => ["-L../.. -leperl"],
 );
-
-##EOF##

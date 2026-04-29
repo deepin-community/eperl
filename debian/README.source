@@ -1,5 +1,7 @@
-This package uses the quilt patch management system.
+The upstream changelog is maintained as part of the git repository tags, and can be updated by writing the output of
+	for t in $(git tag -l | sort -Vr); do git tag -ln999 $t | sed -E '/^ *\([[:xdigit:]]{40}\)$/d;s/\s*$//'; echo; done | head -n-3
+inside an upstream checkout to d/changelog.upstream.
 
-See /usr/share/doc/quilt/README.source for how to use it.
-
- -- Axel Beckert <abe@debian.org>, Tue,  6 Apr 2010 17:01:37 +0200
+The upstream news are maintained as release mails to
+  https://lists.sr.ht/~nabijaczleweli/ossp
+and should be appended to d/NEWS.upstream.

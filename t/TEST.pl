@@ -1,7 +1,5 @@
-##
-##  TEST.pl -- Test Suite utility functions
-##  Copyright (c) 1997 Ralf S. Engelschall, All Rights Reserved. 
-##
+# SPDX-License-Identifier: Artistic-1.0-Perl OR GPL-2.0-only
+##  Copyright (c) 1997 Ralf S. Engelschall, All Rights Reserved.
 
 package TEST;
 
@@ -12,21 +10,6 @@ sub init {
 	return;
 }
 
-sub tmpfile {
-    local (*FP, $file);
-
-    $file = "tmp." . sprintf("%02d", $TMPFILECNT++);
-    push(@TMPFILES, $file);
-
-    if (@_ != -1) {
-        open(FP, ">$file");
-        print FP @_;
-        close(FP);
-	}
-
-    return $file;
-}
-
 sub tmpfile_with_name {
 	local ($name) = shift @_;
     local (*FP, $file);
@@ -35,12 +18,17 @@ sub tmpfile_with_name {
     push(@TMPFILES, $file);
 
     if (@_ != -1) {
-        open(FP, ">$file");
+        open(FP, ">", "$file");
         print FP @_;
         close(FP);
 	}
 
     return $file;
+}
+
+sub tmpfile {
+    unshift(@_, "tmp." . sprintf("%02d", $TMPFILECNT++));
+    return tmpfile_with_name @_;
 }
 
 sub system {
@@ -58,4 +46,3 @@ sub cleanup {
 }
 
 1;
-##EOF##

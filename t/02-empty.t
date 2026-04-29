@@ -1,4 +1,4 @@
-
+# SPDX-License-Identifier: Artistic-1.0-Perl OR GPL-2.0-only
 require "TEST.pl";
 &TEST::init;
 
@@ -34,4 +34,3 @@ $rc = &TEST::system("cmp $tmpfile2 $tmpfile3");
 print ($rc == 0 ? "ok\n" : "not ok\n");
 
 &TEST::cleanup;
-

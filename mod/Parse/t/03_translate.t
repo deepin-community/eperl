@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Artistic-1.0-Perl OR GPL-2.0-only
 
 BEGIN { $| = 1; print "1..1\n"; }
 
@@ -14,7 +15,7 @@ print "bar"; print "\n";
 print "quux\n";
 EOT
 $rc = Parse::ePerl::Translate({
-    Script         => $in, 
+    Script         => $in,
 	Result         => \$out,
 	BeginDelimiter => "<:",
 	EndDelimiter   => ":>"
@@ -25,4 +26,3 @@ if ($rc == 1 and $out eq $test) {
 else {
 	print "not ok 1\n";
 }
-

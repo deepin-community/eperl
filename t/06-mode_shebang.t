@@ -1,4 +1,4 @@
-
+# SPDX-License-Identifier: Artistic-1.0-Perl OR GPL-2.0-only
 require "TEST.pl";
 &TEST::init;
 
@@ -14,9 +14,9 @@ EOT
 );
 
 $testfile1b = &TEST::tmpfile(<<"EOT"
-Content-Type: text/html
-Content-Length: 27
-
+Content-Type: text/html\r
+Content-Length: 27\r
+\r
 some stuff
 some more stuff
 EOT
@@ -31,9 +31,9 @@ EOT
 );
 
 $testfile2b = &TEST::tmpfile(<<"EOT"
-Content-Type: text/html
-Content-Length: 35
-
+Content-Type: text/html\r
+Content-Length: 35\r
+\r
 some stuff
 foo bar
 some more stuff
@@ -54,4 +54,3 @@ $rc = &TEST::system("cmp $testfile2b $tempfile2");
 print ($rc == 0 ? "ok\n" : "not ok\n");
 
 &TEST::cleanup;
-

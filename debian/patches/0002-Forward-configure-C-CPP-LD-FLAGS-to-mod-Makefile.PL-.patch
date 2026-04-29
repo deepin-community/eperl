@@ -1,0 +1,44 @@
+From e113b89cbff7a698d2e2352db5ffeaa76eeb92ce Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?=D0=BD=D0=B0=D0=B1?= <nabijaczleweli@nabijaczleweli.xyz>
+Date: Sun, 17 Nov 2024 22:50:17 +0100
+Subject: [PATCH 2/2] Forward configure {C,CPP,LD}FLAGS to mod/Makefile.PL
+ configuration
+X-Mutt-PGP: OS
+
+---
+ configure.ac          | 2 +-
+ mod/Parse/Makefile.PL | 3 +++
+ 2 files changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/configure.ac b/configure.ac
+index 3e277e7..95ad419 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -172,5 +172,5 @@ AC_CONFIG_FILES([Makefile eperl.pod mod/Parse/ePerl.pm])
+ AC_OUTPUT
+ 
+ >> libeperl.a  # MakeMaker says "Warning (mostly harmless): No library found for -leperl" but then completely removes LIBS= if it doesn't see at least a file here
+-(cd mod && exec $perl_prog Makefile.PL PREFIX="$prefix")
++(cd mod && export CFLAGS CPPFLAGS LDFLAGS && exec $perl_prog Makefile.PL PREFIX="$prefix")
+ test -s libeperl.a || rm -f libeperl.a
+diff --git a/mod/Parse/Makefile.PL b/mod/Parse/Makefile.PL
+index 5b6c4e0..4885ff7 100644
+--- a/mod/Parse/Makefile.PL
++++ b/mod/Parse/Makefile.PL
+@@ -1,10 +1,13 @@
+ # SPDX-License-Identifier: Artistic-1.0-Perl OR GPL-2.0-only
+ 
+ use ExtUtils::MakeMaker;
++use Config;
+ 
+ WriteMakefile(
+     'NAME'         => 'Parse::ePerl',
+     'VERSION_FROM' => 'ePerl.pm',
+     'INC'          => "-I../..",
+     'LIBS'         => ["-L../.. -leperl"],
++    'CCFLAGS'      => "$Config::Config{ccflags} $ENV{CFLAGS} $ENV{CPPFLAGS}",
++    'LDDLFLAGS'    => "$Config::Config{lddlflags} $ENV{CFLAGS} $ENV{LDFLAGS}",
+ );
+-- 
+2.39.5
+

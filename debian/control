@@ -2,12 +2,12 @@ Source: eperl
 Section: devel
 Priority: optional
 Maintainer: Axel Beckert <abe@debian.org>
-Build-Depends: debhelper (>= 11~),
+Build-Depends: debhelper-compat (= 13),
                libperl-dev,
-               perl (>= 5.8.1),
-               shtool
-Standards-Version: 4.1.4
+               perl:any,
+Standards-Version: 4.7.0
 Homepage: http://www.ossp.org/pkg/tool/eperl/
+Rules-Requires-Root: no
 Vcs-Browser: https://salsa.debian.org/debian/eperl
 Vcs-Git: https://salsa.debian.org/debian/eperl.git
 

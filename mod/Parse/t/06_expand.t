@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Artistic-1.0-Perl OR GPL-2.0-only
 
 BEGIN { $| = 1; print "1..1\n"; }
 
@@ -25,4 +26,3 @@ if ($rc == 1 and $out eq $test) {
 else {
 	print "not ok 1\n";
 }
-

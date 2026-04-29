@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: 0BSD
+image: freebsd/latest
+packages:
+  - gmake
+  - autoconf
+  - automake
+tasks:
+  - build: |
+      cd ossp-eperl
+      autoreconf -fi
+      ./configure
+      make
+      make check
+      sudo make install

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Artistic-1.0-Perl OR GPL-2.0-only
 
 BEGIN { $| = 1; print "1..3\n"; }
 
@@ -16,7 +17,7 @@ EOT
 $rc = Parse::ePerl::Expand({
 	Script         => $in,
 	Result         => \$out,
-	BeginDelimiter => "<ePerl>", 
+	BeginDelimiter => "<ePerl>",
 	EndDelimiter   => "</ePerl>"
 });
 if ($rc == 1 and $out eq $test) {
@@ -28,7 +29,7 @@ else {
 $rc = Parse::ePerl::Expand({
 	Script         => $in,
 	Result         => \$out,
-	BeginDelimiter => "<eperl>", 
+	BeginDelimiter => "<eperl>",
 	EndDelimiter   => "</eperl>",
 	CaseDelimiters => 0
 });
@@ -41,7 +42,7 @@ else {
 $rc = Parse::ePerl::Expand({
 	Script         => $in,
 	Result         => \$out,
-	BeginDelimiter => "<eperl>", 
+	BeginDelimiter => "<eperl>",
 	EndDelimiter   => "</eperl>",
 	CaseDelimiters => 1
 });
@@ -51,4 +52,3 @@ if ($rc == 1 and $out ne $test) {
 else {
     print "not ok 3\n";
 }
-
